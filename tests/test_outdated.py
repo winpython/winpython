@@ -117,8 +117,11 @@ def test_downloads_split_ready_on_popularity(monkeypatch):
     assert rows[0]["downloads"] == [16000000, 14000000]
     assert rows[1]["note"] == "8.0.5 too new: 4d, most used 15M"   # not 5.5.2: older than yours
     text = outdated.report(rows, 44)
-    assert text[1] == "NumPy 2.5.3 -> 2.5.4  56d  dl 16M -> 14M"
-    assert text[2] == "" and text[3].startswith("# ==== READY, NOT YET POPULAR (1)")
+    assert text[0].startswith("# ==== READY, POPULAR (1)")
+    assert text[1] == "package     current  proposed  age  dl now  dl new  note"
+    assert text[3] == "NumPy       2.5.3    2.5.4     56d     16M     14M"
+    assert text[4] == "" and text[5].startswith("# ==== READY, NOT YET POPULAR (1)")
+    assert text[8] == "cachetools  7.1.4    7.2.4     47d    3.8M    713k  8.0.5 too new: 4d, most used 15M"
 
 
 def test_downloads_unreachable_is_not_fatal(monkeypatch):

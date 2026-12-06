@@ -383,25 +383,34 @@ HEADINGS = {   # in report order
 
 
 def report(rows, min_days):
-    """The text report: one line per package, grouped by state.
+    """The text report: a table, its columns aligned across all groups.
 
-    Each group opens with a blank line and a ruled, upper-case heading, so it
-    stands out on a console; still a comment, so the output stays reusable.
+    Each group opens with a blank line, a ruled upper-case heading and the
+    column titles, so it stands out on a console. Plain ASCII: any codepage.
     """
-    lines, state = [], None
+    with_dl = any("downloads" in r for r in rows)
+    titles = ["package", "current", "proposed", "age"] + (["dl now", "dl new"] if with_dl else []) + ["note"]
+    right = {"age", "dl now", "dl new"}   # numbers align on the right
+    table = []
     for row in rows:
+        cells = [row["package"], row["version"], row["to"] or "?", f"{row['days']}d" if row["to"] else ""]
+        if with_dl:
+            cells += list(map(compact, row["downloads"])) if "downloads" in row and row["to"] else ["", ""]
+        table.append(cells + [row["note"]])
+    widths = [max(len(c) for c in column) for column in zip(titles, *table)]
+
+    def line(cells):
+        return "  ".join(c.rjust(w) if title in right else c.ljust(w)
+                         for c, w, title in zip(cells, widths, titles)).rstrip()
+
+    lines, state = [], None
+    for row, cells in zip(rows, table):
         if row["state"] != state:
             state = row["state"]
             count = sum(r["state"] == state for r in rows)
             if lines:
                 lines.append("")
-            lines.append(f"# ==== {state.upper()} ({count}): {HEADINGS[state].format(days=min_days)} ====")
-        line = f"{row['package']} {row['version']} -> {row['to'] or '?'}"
-        if row["to"]:
-            line += f"  {row['days']}d"
-        if "downloads" in row and row["to"]:
-            line += "  dl {} -> {}".format(*map(compact, row["downloads"]))
-        if row["note"]:
-            line += f"  ({row['note']})"
-        lines.append(line)
+            lines += [f"# ==== {state.upper()} ({count}): {HEADINGS[state].format(days=min_days)} ====",
+                      line(titles), line(["-" * w for w in widths[:-1]] + ["-" * len(titles[-1])])]
+        lines.append(line(cells))
     return lines
