@@ -352,6 +352,8 @@ def main(test=False):
     parser.add_argument("-tl", "--top-level", action="store_true", help="keep only the entries no other entry pulls in, sorted: wppm -tl, wppm requirements.txt -tl -v\nwith -p or -r, start the tree from them instead of every package: wppm -tl -p")
     parser.add_argument("-l", dest="levels", type=int, default=-1, help="show 'LEVELS' levels of dependencies (with -p, -r): wppm -p pandas -l1")
     parser.add_argument("-sa", "--audit", action="store_true", help="show known security advisories (osv.dev) of installed packages, or of a pylock.toml / requirements.txt: wppm -sa, wppm pylock.toml -sa")
+    parser.add_argument("-o", "--outdated", type=int, nargs="?", const=44, default=None, metavar="DAYS",
+                        help="propose upgrades that stood DAYS (44) days, still have a wheel here and no cap in the set,\nplus security fixes whatever their age: wppm -o, wppm pylock.toml -o 60")
     parser.add_argument("-j", "--json", dest="json", action="store_true", help="machine-readable JSON output (with -p, -r, -ls, -md, -tl): wppm -p pandas[.] -j")
     parser.add_argument("-t", dest="target", default=sys.prefix, help=f'path to target Python distribution (default: "{sys.prefix}")')
     parser.add_argument("-i", "--install", action="store_true", help="install a given package wheel or pylock file (use pip for more features)")
@@ -403,6 +405,26 @@ def main(test=False):
                         print(f"    {r['id']} -> {r['fixed'] or '?'}  {utils.sum_up(r['summary'], 90)}")
             print(f"# {len(pins)} packages checked, {len(rows)} advisories in {len({r['package'] for r in rows})} packages", file=sys.stderr)
         sys.exit(1 if rows else 0)
+    if args.outdated is not None:
+        from . import outdated
+        source = next((Path(f) for f in args.fname if f and Path(f).is_file()), None)
+        if source:
+            pins, requires = outdated.audit.pins_from_file(source), None   # their requirements come from PyPI
+        else:
+            pip = piptree.PipData(targetpython, args.wheelsource)
+            pins = [(d["name"], d["version"]) for d in pip.distro.values()]
+            requires = {(d["name"], d["version"]): d["requires_raw"] for d in pip.distro.values()}
+        abi = outdated.target_abi(targetpython)
+        rows, missing = outdated.outdated(pins, args.outdated, abi, requires)
+        if args.json:
+            print(json.dumps(rows, indent=4))
+        else:
+            for line in outdated.report(rows, args.outdated):
+                print(line)
+        counts = ", ".join(f"{sum(r['state'] == s for r in rows)} {s}" for s in outdated.HEADINGS)
+        print(f"# {len(pins)} packages checked for {abi}: {counts}"
+              + (f", {missing} not on PyPI" if missing else ""), file=sys.stderr)
+        sys.exit()
     if args.pipdown or args.pipup:
         pip = piptree.PipData(targetpython, args.wheelsource)
         # -tl is then a root filter, not a list of its own: "." asked for implicitly,

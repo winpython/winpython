@@ -1,0 +1,308 @@
+# -*- coding: utf-8 -*-
+"""Upgrades worth taking for a set of pinned packages: aged, installable, uncapped.
+
+Better than `pip list -o` on three points:
+  * age: a release is proposed once it has stood `min_days`, so the newest
+    release of the day is not offered before others have tried it;
+  * wheels: a version that drops the wheel this interpreter needs (cp315t...)
+    is not proposed, an older one that still has it is;
+  * caps: a version another package of the set forbids is not proposed either,
+    the newest allowed one is, with what holds the rest down.
+Security fixes (osv.dev, as for -sa) are proposed whatever their age.
+
+PyPI's public JSON, no key. Popularity is not measured: no keyless source
+gives downloads per version. Having stood `min_days` is the free stand-in.
+"""
+import json
+import re
+import sys
+import sysconfig
+import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+
+try:
+    from packaging.markers import default_environment
+    from packaging.requirements import Requirement
+    from packaging.version import Version
+except ImportError:
+    from pip._vendor.packaging.markers import default_environment
+    from pip._vendor.packaging.requirements import Requirement
+    from pip._vendor.packaging.version import Version
+
+from . import audit
+
+PYPI = "https://pypi.org/pypi"
+TIMEOUT = 30
+JOBS = 12
+
+
+def normalize(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def _get(url, attempts=3):
+    """PyPI JSON, None for 404; retried, so a dropped connection is not 'no such package'."""
+    for attempt in range(attempts):
+        try:
+            with urllib.request.urlopen(url, timeout=TIMEOUT) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return None
+        except (OSError, ValueError):
+            pass
+        time.sleep(1 + attempt)
+    return None
+
+
+def target_abi(target=None):
+    """'cp314', 'cp315t'... of the target Python, read from files: no process spawned.
+
+    `target` is a distribution directory or its python.exe; None is the running
+    interpreter. A Windows install has python3XY.dll (python3XYt.dll when
+    free-threaded) next to python.exe.
+    """
+    if target:
+        root = Path(target)
+        root = root.parent if root.suffix.lower() == ".exe" else root
+        found = [re.fullmatch(r"python(\d)(\d+)(t?)\.dll", p.name, re.I) for p in root.glob("python3*.dll")]
+        found = sorted((int(m[2]), m[3].lower(), m[1]) for m in found if m)
+        if found:
+            minor, free, major = found[-1]
+            return f"cp{major}{minor}{free}"
+    free = "t" if sysconfig.get_config_var("Py_GIL_DISABLED") else ""
+    return f"cp{sys.version_info.major}{sys.version_info.minor}{free}"
+
+
+def marker_environment(abi):
+    """Marker environment of the running machine, with the Python version of `abi`."""
+    major, minor = abi[2], abi[3:].rstrip("t")
+    return dict(default_environment(), python_version=f"{major}.{minor}", python_full_version=f"{major}.{minor}.0")
+
+
+def platform_tag():
+    """The wheel platform to require, None off Windows (any platform then counts)."""
+    if sys.platform != "win32":
+        return None
+    return "win_arm64" if "arm" in sysconfig.get_platform().lower() else "win_amd64"
+
+
+def wheel_fits(filename, abi, plat):
+    """Can this wheel install on `abi` (cp314, cp314t) and `plat`?"""
+    if not filename.endswith(".whl"):
+        return False
+    pythons, abis, plats = filename[:-4].split("-")[-3:]
+    if plat and not any(p == "any" or p == plat for p in plats.split(".")):
+        return False
+    pythons, abis = pythons.split("."), abis.split(".")
+    if abi in abis:
+        return True
+    if "none" in abis:
+        return any(p in ("py3", f"py{abi[2]}", abi.rstrip("t")) or p.startswith("py3") for p in pythons)
+    # abi3 does not load free-threaded; abi3t (PEP 803, 3.15+) is its free-threaded counterpart
+    stable = "abi3t" if abi.endswith("t") else "abi3"
+    if stable in abis:
+        mine = int(abi[3:].rstrip("t"))
+        return any(p.startswith("cp3") and p[3:].isdigit() and int(p[3:]) <= mine for p in pythons)
+    return False
+
+
+def has_wheel(files, abi, plat):
+    return any(wheel_fits(f["filename"], abi, plat) for f in files)
+
+
+def released(files):
+    stamps = [f["upload_time_iso_8601"] for f in files if f.get("upload_time_iso_8601")]
+    return datetime.fromisoformat(min(stamps).replace("Z", "+00:00")) if stamps else None
+
+
+def _version(text):
+    try:
+        return Version(text)
+    except Exception:
+        return None
+
+
+def survey(requires, environment):
+    """Version caps in the set: {name: [(by, by_version, specifier, extra)]}.
+
+    `requires` is {(name, version): [Requires-Dist strings]}. A requirement
+    gated on an extra only binds when something in the set asks for that
+    extra unconditionally, as spyder does for python-lsp-server[all].
+    """
+    parsed = {}
+    for owner, texts in requires.items():
+        parsed[owner] = []
+        for text in texts or []:
+            try:
+                parsed[owner].append(Requirement(text))
+            except Exception:
+                pass
+
+    def active(req, extra):
+        try:
+            return req.marker is None or req.marker.evaluate(dict(environment, extra=extra))
+        except Exception:
+            return True
+
+    asked = {}
+    for owner, reqs in parsed.items():
+        for req in reqs:
+            if req.extras and active(req, ""):
+                asked.setdefault(normalize(req.name), set()).update(req.extras)
+    caps = {}
+    for (name, version), reqs in parsed.items():
+        extras = [""] + sorted(asked.get(normalize(name), ()))
+        for req in reqs:
+            if not req.specifier:
+                continue
+            extra = next((e for e in extras if active(req, e)), None)
+            if extra is not None:
+                caps.setdefault(normalize(req.name), []).append((name, version, req.specifier, extra))
+    return caps
+
+
+def assess(name, installed, meta, min_days, abi, plat, caps, now, security=None):
+    """One row: {package, version, state, to, days, note}, or None when nothing newer.
+
+    state is security, ready, held (newer exists, none installs here) or
+    too new (nothing newer has stood min_days yet).
+    """
+    releases = (meta or {}).get("releases") or {}
+    mine = _version(installed)
+    if mine is None:
+        return None
+    allow_pre = mine.is_prerelease   # a 3.15 build living on betas keeps seeing betas
+    newer = []
+    for text, files in releases.items():
+        v = _version(text)
+        if v is None or v <= mine or not files or all(f.get("yanked") for f in files):
+            continue
+        if v.is_prerelease and not allow_pre:
+            continue
+        when = released(files)
+        newer.append((v, text, (now - when).days if when else 0, files))
+    newer.sort()
+    if not newer and not security:
+        return None
+    row = {"package": name, "version": installed, "state": "", "to": "", "days": 0, "note": ""}
+    notes = []
+
+    # what holds versions down, rather than which one is newest
+    wheel_needed = has_wheel(releases.get(installed, []), abi, plat)
+    cappers = caps.get(normalize(name), [])
+
+    def blockers(text):
+        return [c for c in cappers if not c[2].contains(text, prereleases=True)]
+
+    def installable(item):
+        return (not wheel_needed or has_wheel(item[3], abi, plat)) and not blockers(item[1])
+
+    if security:
+        row["state"], row["to"] = "security", security["to"]
+        notes.append(security["ids"])
+        if not security["to"]:
+            notes.append("no fix known for all")
+        elif security["clean"] is False:
+            notes.append("not clean yet: has advisories of its own")
+        target = next((n for n in newer if n[1] == security["to"]), None)
+        if target:
+            row["days"] = target[2]
+            if wheel_needed and not has_wheel(target[3], abi, plat):
+                notes.append(f"no {abi} wheel")
+        if security["to"] and blockers(security["to"]):
+            notes.append(cap_text(blockers(security["to"])))
+        row["note"] = ", ".join(notes)
+        return row
+
+    aged = [n for n in newer if n[2] >= min_days]
+    good = [n for n in aged if installable(n)]
+    newest = newer[-1]
+    if good:
+        best = good[-1]
+        row.update(state="ready", to=best[1], days=best[2])
+        if best is not aged[-1]:
+            held = aged[-1]
+            notes.append(f"{held[1]} held: " + (cap_text(blockers(held[1])) if blockers(held[1]) else f"no {abi} wheel"))
+        if newest is not best and newest[2] < min_days:
+            notes.append(f"{newest[1]} too new: {newest[2]}d")
+    elif aged:
+        held = aged[-1]
+        row.update(state="held", to=held[1], days=held[2])
+        notes.append(cap_text(blockers(held[1])) if blockers(held[1]) else f"no {abi} wheel")
+    else:
+        row.update(state="too new", to=newest[1], days=newest[2])
+        notes.append(f"{min_days - newest[2]}d to go")
+    row["note"] = ", ".join(notes)
+    return row
+
+
+def cap_text(found):
+    """'capped by msal 1.36.0: cryptography<49', unconditional caps first."""
+    found = sorted(found, key=lambda c: (bool(c[3]), c[0].lower()))
+    by, version, spec, extra = found[0]
+    more = f" (+{len(found) - 1} more)" if len(found) > 1 else ""
+    return f"capped by {by} {version}{f' [{extra}]' if extra else ''}: {spec}{more}"
+
+
+def outdated(pins, min_days=44, abi=None, requires=None, now=None):
+    """Rows of assess() for every pin with something newer, plus the count not found on PyPI.
+
+    `requires` maps (name, version) to its Requires-Dist lines; None fetches
+    them from PyPI, as needed for the pins of a file.
+    """
+    abi = abi or target_abi()
+    plat = platform_tag()
+    now = now or datetime.now(timezone.utc)
+    pins = sorted(set(pins), key=lambda p: p[0].lower())
+    with ThreadPoolExecutor(JOBS) as pool:
+        metas = list(pool.map(lambda p: _get(f"{PYPI}/{p[0]}/json"), pins))
+        if requires is None:
+            infos = pool.map(lambda p: _get(f"{PYPI}/{p[0]}/{p[1]}/json"), pins)
+            requires = {p: ((i or {}).get("info") or {}).get("requires_dist") or [] for p, i in zip(pins, infos)}
+    caps = survey(requires, marker_environment(abi))
+    advisories = audit.audit(pins)
+    fixes = audit.upgrades(advisories)
+    rows, missing = [], 0
+    for (name, version), meta in zip(pins, metas):
+        if meta is None:
+            missing += 1
+            continue
+        security = None
+        if name in fixes:
+            ids = [r["id"] for r in advisories if r["package"] == name]
+            security = dict(fixes[name], ids=", ".join(ids) if len(ids) <= 3 else f"{len(ids)} advisories")
+        row = assess(name, version, meta, min_days, abi, plat, caps, now, security)
+        if row:
+            rows.append(row)
+    order = {"security": 0, "ready": 1, "held": 2, "too new": 3}
+    rows.sort(key=lambda r: (order[r["state"]], r["package"].lower()))
+    return rows, missing
+
+
+HEADINGS = {
+    "security": "security: advisories against the installed version, whatever its age",
+    "ready": "ready: newest release that stood {days}+ days and installs here",
+    "held": "held: newer releases stood {days}+ days, none installs here",
+    "too new": "too new: nothing newer has stood {days} days yet",
+}
+
+
+def report(rows, min_days):
+    """The text report: one line per package, grouped by state."""
+    lines, state = [], None
+    for row in rows:
+        if row["state"] != state:
+            state = row["state"]
+            lines.append(f"# {HEADINGS[state].format(days=min_days)}")
+        line = f"{row['package']} {row['version']} -> {row['to'] or '?'}"
+        if row["to"]:
+            line += f"  {row['days']}d"
+        if row["note"]:
+            line += f"  ({row['note']})"
+        lines.append(line)
+    return lines

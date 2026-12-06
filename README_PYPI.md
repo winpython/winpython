@@ -215,6 +215,30 @@ nbconvert 7.17.1 -> 7.17.2  GHSA-pjvx-prjx-h659
 `-v` adds each advisory's summary, `-j` gives JSON. The exit code is 1 when anything is
 found, so it can gate a build. It needs network access.
 
+## Upgrades worth taking
+
+`-o` proposes upgrades, like `pip list -o`, but only ones that would really install, and
+not the release of the day. A version is proposed once it has stood 44 days (`-o 60` for
+60). It must still have a wheel for the target Python, free-threaded included. No other
+package of the set may forbid it. When the newest one is held back, the newest one that
+is not is proposed. Security fixes come first, whatever their age.
+
+```console
+$ wppm -o -t D:\WPy64-31521b1\python
+# security: advisories against the installed version, whatever its age
+GitPython 3.1.62 -> 3.2.1  53d  (7 advisories)
+# ready: newest release that stood 44+ days and installs here
+numpy 2.5.3 -> 2.5.4  56d  (2.5.5 too new: 20d)
+# held: newer releases stood 44+ days, none installs here
+bokeh 3.9.2 -> 3.10.1  54d  (capped by panel 1.9.4: <3.10.0,>=3.7.0)
+jellyfish 0.8.7 -> 1.3.0  51d  (no cp315t wheel)
+# too new: nothing newer has stood 44 days yet
+cryptography 50.0.2 -> 51.0.1  2d  (42d to go)
+```
+
+It works on a `pylock.toml` or `requirements.txt` too: `wppm pylock.toml -o`. `-j` gives
+JSON. It reads PyPI and osv.dev, so it needs network access.
+
 ## Environments you have not installed anything into
 
 `-t` points `wppm` at *another* Python distribution, and `-ws` at a plain directory of
