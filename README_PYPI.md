@@ -242,8 +242,16 @@ cryptography 50.0.2 -> 51.0.1  2d  (42d to go)
 It works on a `pylock.toml` or `requirements.txt` too: `wppm pylock.toml -o`. `-j` gives
 JSON. It reads PyPI and osv.dev, so it needs network access.
 
-`-dl` adds how many times the current and the proposed versions were downloaded last week:
-`numpy 2.5.3 -> 2.5.4  56d  dl 16M -> 14M`. Downloads show where everyone else already is.
+`-dl` adds how many times the current and the proposed versions were downloaded last week.
+Downloads show where everyone else already is. Ready proposals split in two: popular, and
+not yet popular (downloaded less than half as much as yours). When most users went to yet
+another version, the line says so:
+
+```console
+# ==== READY, NOT YET POPULAR (23): stood 44+ days and installs here, but downloaded less than 50% as much as yours ====
+cachetools 7.1.4 -> 7.2.4  47d  dl 3.8M -> 713k  (8.0.5 too new: 4d, most used 15M)
+```
+
 They come from [ClickPy](https://clickpy.clickhouse.com), a free service of ClickHouse, a
 third party, which reads PyPI's public download logs. Only package names and versions are
 sent, and only with `-dl`. If it does not answer, the report comes without them.

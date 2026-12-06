@@ -85,7 +85,7 @@ def test_compact():
     assert [outdated.compact(n) for n in (0, 999, 1617, 147279746, 2_500_000_000)] == ["0", "999", "1.6k", "147M", "2.5G"]
 
 
-def test_downloads_one_query_and_parsed(monkeypatch):
+def fake_clickpy(monkeypatch, answer):
     sent = []
 
     class Answer:
@@ -94,27 +94,40 @@ def test_downloads_one_query_and_parsed(monkeypatch):
         def __exit__(self, *a):
             return False
         def read(self):
-            return b"numpy\t2.5.3\t65000000\nnumpy\t2.5.4\t147000000\n"
+            return answer.encode()
 
     def fake_urlopen(request, timeout):
         sent.append(request.data.decode())
         return Answer()
 
     monkeypatch.setattr(outdated.urllib.request, "urlopen", fake_urlopen)
-    rows = [{"package": "NumPy", "version": "2.5.3", "to": "2.5.4"}]
-    assert outdated.add_downloads(rows)
-    assert len(sent) == 1 and "('numpy','2.5.3')" in sent[0] and "('numpy','2.5.4')" in sent[0]
-    assert rows[0]["downloads"] == [65000000, 147000000]
-    line = outdated.report([dict(rows[0], state="ready", days=56, note="")], 44)[1]
-    assert line == "NumPy 2.5.3 -> 2.5.4  56d  dl 65M -> 147M"
+    return sent
+
+
+def test_downloads_split_ready_on_popularity(monkeypatch):
+    sent = fake_clickpy(monkeypatch, "numpy\t2.5.3\t16000000\nnumpy\t2.5.4\t14000000\n"
+                                     "cachetools\t7.1.4\t3800000\ncachetools\t7.2.4\t713000\n"
+                                     "cachetools\t8.0.5\t14900000\ncachetools\t5.5.2\t11900000\n")
+    rows = [{"package": "NumPy", "version": "2.5.3", "to": "2.5.4", "state": "ready", "days": 56, "note": ""},
+            {"package": "cachetools", "version": "7.1.4", "to": "7.2.4", "state": "ready", "days": 47,
+             "note": "8.0.5 too new: 4d"}]
+    assert outdated.add_downloads(rows) == 0
+    assert len(sent) == 1 and "'numpy'" in sent[0] and "'cachetools'" in sent[0]
+    assert [r["state"] for r in rows] == ["ready, popular", "ready, not yet popular"]
+    assert rows[0]["downloads"] == [16000000, 14000000]
+    assert rows[1]["note"] == "8.0.5 too new: 4d, most used 15M"   # not 5.5.2: older than yours
+    text = outdated.report(rows, 44)
+    assert text[1] == "NumPy 2.5.3 -> 2.5.4  56d  dl 16M -> 14M"
+    assert text[2] == "" and text[3].startswith("# ==== READY, NOT YET POPULAR (1)")
 
 
 def test_downloads_unreachable_is_not_fatal(monkeypatch):
     def down(*a, **k):
         raise OSError("offline")
     monkeypatch.setattr(outdated.urllib.request, "urlopen", down)
-    rows = [{"package": "a", "version": "1", "to": "2"}]
-    assert outdated.add_downloads(rows) is False
+    rows = [{"package": "a", "version": "1", "to": "2", "state": "ready", "note": ""}]
+    monkeypatch.setattr(outdated.time, "sleep", lambda s: None)
+    assert outdated.add_downloads(rows) == 1
     assert "downloads" not in rows[0]
 
 

@@ -418,14 +418,14 @@ def main(test=False):
             requires = {(d["name"], d["version"]): d["requires_raw"] for d in pip.distro.values()}
         abi = outdated.target_abi(targetpython)
         rows, missing = outdated.outdated(pins, args.outdated, abi, requires)
-        if args.downloads and not outdated.add_downloads(rows):
-            print("# ClickPy did not answer: no download counts", file=sys.stderr)
+        if args.downloads and (missed := outdated.add_downloads(rows)):
+            print(f"# ClickPy did not answer for {missed} packages: no download counts for them", file=sys.stderr)
         if args.json:
             print(json.dumps(rows, indent=4))
         else:
             for line in outdated.report(rows, args.outdated):
                 print(line)
-        counts = ", ".join(f"{sum(r['state'] == s for r in rows)} {s}" for s in outdated.HEADINGS)
+        counts = "; ".join(f"{n} {s}" for s in outdated.HEADINGS if (n := sum(r["state"] == s for r in rows)))
         print(f"# {len(pins)} packages checked for {abi}: {counts}"
               + (f", {missing} not on PyPI" if missing else "")
               + (f"; dl = downloads of the last {outdated.DL_DAYS} days, current -> proposed" if args.downloads else ""),

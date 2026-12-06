@@ -41,38 +41,54 @@ JOBS = 12
 # Downloads per version, only with -dl: ClickHouse's public ClickPy demo, no key,
 # fed by the PSF's PyPI download logs. A third party, so never called unasked.
 CLICKPY = "https://sql-clickhouse.clickhouse.com/?user=demo"
-DL_DAYS = 7   # recent adoption, the same week for both versions
+DL_DAYS = 7   # recent adoption, the same week for every version
+# ready splits on this with -dl: the proposal is popular when it got at least
+# this share of the downloads the installed version got. cachetools 7.2.4 got
+# 0.19 of 7.1.4's: everyone skipped it for 8.0.
+POPULAR = 0.5
 
 
 def normalize(name):
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def downloads(pairs, days=DL_DAYS):
-    """{(normalized name, version): downloads over the last `days` days}, None when unreachable.
+DL_BATCH = 50   # projects per query: the demo cuts answers past ~150 kB (200 projects did)
+DL_FLOOR = 100  # versions downloaded less than this in the window are left out, to stay small
 
-    One query for the whole set. Versions without a download are absent.
+
+def _clickpy(query):
+    """TSV answer of one query, None on any failure (an optional source never stops the report)."""
+    for attempt in range(3):
+        try:
+            request = urllib.request.Request(CLICKPY, data=query.encode())
+            with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+                return response.read().decode()
+        except Exception:   # seen: IncompleteRead on too large an answer, passing 500s
+            time.sleep(1 + 2 * attempt)
+    return None
+
+
+def downloads(names, days=DL_DAYS):
+    """({(normalized name, version): downloads over the last `days` days}, names not answered).
+
+    Every version of the projects downloaded at least DL_FLOOR times, in
+    batches of DL_BATCH projects, one after the other: the demo answers 500
+    now and then, more so to parallel queries. About 1s a batch.
     """
-    pairs = sorted({(normalize(n), v) for n, v in pairs if v})
-    if not pairs:
-        return {}
+    names = sorted({normalize(n) for n in names})
     quote = lambda s: "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"
-    wanted = ",".join(f"({quote(n)},{quote(v)})" for n, v in pairs)
-    query = (f"SELECT project, version, sum(count) FROM pypi.pypi_downloads_per_day_by_version"
-             f" WHERE date >= today() - {int(days)} AND (project, version) IN ({wanted})"
-             f" GROUP BY project, version FORMAT TSV")
-    try:
-        request = urllib.request.Request(CLICKPY, data=query.encode())
-        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-            text = response.read().decode()
-    except (OSError, ValueError):
-        return None
+    queries = [f"SELECT project, version, sum(count) AS n FROM pypi.pypi_downloads_per_day_by_version"
+               f" WHERE date >= today() - {int(days)} AND project IN ({','.join(map(quote, names[i:i + DL_BATCH]))})"
+               f" GROUP BY project, version HAVING n >= {DL_FLOOR} FORMAT TSV"
+               for i in range(0, len(names), DL_BATCH)]
+    answers = [_clickpy(q) for q in queries]
+    missed = {n for i, a in enumerate(answers) if a is None for n in names[i * DL_BATCH:(i + 1) * DL_BATCH]}
     counts = {}
-    for line in text.splitlines():
+    for line in "".join(a for a in answers if a).splitlines():
         project, version, count = (line.split("\t") + ["", "", ""])[:3]
         if count.isdigit():
             counts[(project, version)] = int(count)
-    return counts
+    return counts, missed
 
 
 def compact(n):
@@ -319,25 +335,48 @@ def outdated(pins, min_days=44, abi=None, requires=None, now=None):
         row = assess(name, version, meta, min_days, abi, plat, caps, now, security)
         if row:
             rows.append(row)
-    order = {"security": 0, "ready": 1, "held": 2, "too new": 3}
-    rows.sort(key=lambda r: (order[r["state"]], r["package"].lower()))
+    rows.sort(key=lambda r: (list(HEADINGS).index(r["state"]), r["package"].lower()))
     return rows, missing
 
 
 def add_downloads(rows, days=DL_DAYS):
-    """Put [installed, proposed] recent downloads on each row; False when ClickPy did not answer."""
-    counts = downloads([(r["package"], r["version"]) for r in rows] + [(r["package"], r["to"]) for r in rows], days)
-    if counts is None:
-        return False
+    """Put [installed, proposed] recent downloads on each row, and split ready on them.
+
+    A ready proposal downloaded less than POPULAR times the installed version
+    becomes 'ready, not yet popular'. When another newer version is the most
+    downloaded, the note says which: that is where everyone went.
+    Returns how many packages ClickPy did not answer for; those rows stay untouched.
+    """
+    counts, missed = downloads([r["package"] for r in rows], days)
     for row in rows:
         key = normalize(row["package"])
-        row["downloads"] = [counts.get((key, row["version"]), 0), counts.get((key, row["to"]), 0)]
-    return True
+        if key in missed:
+            continue
+        mine = _version(row["version"])
+        have, proposed = counts.get((key, row["version"]), 0), counts.get((key, row["to"]), 0)
+        row["downloads"] = [have, proposed]
+        newer = [(n, v) for (p, v), n in counts.items()
+                 if p == key and _version(v) is not None and mine is not None and _version(v) > mine]
+        if newer:
+            n, v = max(newer, key=lambda nv: (nv[0], _version(nv[1])))
+            if v != row["to"] and n > proposed:
+                said = re.search(rf"(?:^|, ){re.escape(v)} (too new: \d+d|held: [^,]+)", row["note"])
+                if said:   # already named: say its downloads there rather than name it twice
+                    row["note"] = row["note"].replace(said.group(0), f"{said.group(0)}, most used {compact(n)}", 1)
+                else:
+                    row["note"] = ", ".join(filter(None, [f"most used: {v} {compact(n)}", row["note"]]))
+        if row["state"] == "ready":
+            row["state"] = "ready, popular" if proposed >= POPULAR * have and proposed else "ready, not yet popular"
+    rows.sort(key=lambda r: (list(HEADINGS).index(r["state"]), r["package"].lower()))
+    return len(missed)
 
 
-HEADINGS = {
+HEADINGS = {   # in report order
     "security": "advisories against the installed version, whatever its age",
     "ready": "newest release that stood {days}+ days and installs here",
+    "ready, popular": "stood {days}+ days, installs here, and others use it",
+    "ready, not yet popular": "stood {days}+ days and installs here, but downloaded"
+                              f" less than {POPULAR:.0%} as much as yours",
     "held": "newer releases stood {days}+ days, none installs here",
     "too new": "nothing newer has stood {days} days yet",
 }
