@@ -79,3 +79,49 @@ def test_security_ignores_age():
     security = {"version": "1.0", "to": "1.1", "clean": True, "ids": "GHSA-x"}
     row = outdated.assess("a", "1.0", meta, 44, "cp315", "win_amd64", {}, NOW, security)
     assert (row["state"], row["to"], row["note"]) == ("security", "1.1", "GHSA-x")
+
+
+def test_compact():
+    assert [outdated.compact(n) for n in (0, 999, 1617, 147279746, 2_500_000_000)] == ["0", "999", "1.6k", "147M", "2.5G"]
+
+
+def test_downloads_one_query_and_parsed(monkeypatch):
+    sent = []
+
+    class Answer:
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def read(self):
+            return b"numpy\t2.5.3\t65000000\nnumpy\t2.5.4\t147000000\n"
+
+    def fake_urlopen(request, timeout):
+        sent.append(request.data.decode())
+        return Answer()
+
+    monkeypatch.setattr(outdated.urllib.request, "urlopen", fake_urlopen)
+    rows = [{"package": "NumPy", "version": "2.5.3", "to": "2.5.4"}]
+    assert outdated.add_downloads(rows)
+    assert len(sent) == 1 and "('numpy','2.5.3')" in sent[0] and "('numpy','2.5.4')" in sent[0]
+    assert rows[0]["downloads"] == [65000000, 147000000]
+    line = outdated.report([dict(rows[0], state="ready", days=56, note="")], 44)[1]
+    assert line == "NumPy 2.5.3 -> 2.5.4  56d  dl 65M -> 147M"
+
+
+def test_downloads_unreachable_is_not_fatal(monkeypatch):
+    def down(*a, **k):
+        raise OSError("offline")
+    monkeypatch.setattr(outdated.urllib.request, "urlopen", down)
+    rows = [{"package": "a", "version": "1", "to": "2"}]
+    assert outdated.add_downloads(rows) is False
+    assert "downloads" not in rows[0]
+
+
+def test_clickpy_never_called_without_dl(monkeypatch):
+    """-dl is opt-in: outdated() itself must not reach the third party."""
+    monkeypatch.setattr(outdated, "downloads", lambda *a, **k: (_ for _ in ()).throw(AssertionError("called")))
+    monkeypatch.setattr(outdated, "_get", lambda url: None)
+    monkeypatch.setattr(outdated.audit, "audit", lambda pins: [])
+    rows, missing = outdated.outdated([("a", "1.0")], requires={("a", "1.0"): []})
+    assert rows == [] and missing == 1

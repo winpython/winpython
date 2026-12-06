@@ -354,6 +354,8 @@ def main(test=False):
     parser.add_argument("-sa", "--audit", action="store_true", help="show known security advisories (osv.dev) of installed packages, or of a pylock.toml / requirements.txt: wppm -sa, wppm pylock.toml -sa")
     parser.add_argument("-o", "--outdated", type=int, nargs="?", const=44, default=None, metavar="DAYS",
                         help="propose upgrades that stood DAYS (44) days, still have a wheel here and no cap in the set,\nplus security fixes whatever their age: wppm -o, wppm pylock.toml -o 60")
+    parser.add_argument("-dl", "--downloads", action="store_true",
+                        help="with -o, add last-week downloads of the current and proposed versions,\nasked from ClickPy (clickhouse.com, a third party): wppm -o -dl")
     parser.add_argument("-j", "--json", dest="json", action="store_true", help="machine-readable JSON output (with -p, -r, -ls, -md, -tl): wppm -p pandas[.] -j")
     parser.add_argument("-t", dest="target", default=sys.prefix, help=f'path to target Python distribution (default: "{sys.prefix}")')
     parser.add_argument("-i", "--install", action="store_true", help="install a given package wheel or pylock file (use pip for more features)")
@@ -416,6 +418,8 @@ def main(test=False):
             requires = {(d["name"], d["version"]): d["requires_raw"] for d in pip.distro.values()}
         abi = outdated.target_abi(targetpython)
         rows, missing = outdated.outdated(pins, args.outdated, abi, requires)
+        if args.downloads and not outdated.add_downloads(rows):
+            print("# ClickPy did not answer: no download counts", file=sys.stderr)
         if args.json:
             print(json.dumps(rows, indent=4))
         else:
@@ -423,7 +427,9 @@ def main(test=False):
                 print(line)
         counts = ", ".join(f"{sum(r['state'] == s for r in rows)} {s}" for s in outdated.HEADINGS)
         print(f"# {len(pins)} packages checked for {abi}: {counts}"
-              + (f", {missing} not on PyPI" if missing else ""), file=sys.stderr)
+              + (f", {missing} not on PyPI" if missing else "")
+              + (f"; dl = downloads of the last {outdated.DL_DAYS} days, current -> proposed" if args.downloads else ""),
+              file=sys.stderr)
         sys.exit()
     if args.pipdown or args.pipup:
         pip = piptree.PipData(targetpython, args.wheelsource)

@@ -38,10 +38,50 @@ from . import audit
 PYPI = "https://pypi.org/pypi"
 TIMEOUT = 30
 JOBS = 12
+# Downloads per version, only with -dl: ClickHouse's public ClickPy demo, no key,
+# fed by the PSF's PyPI download logs. A third party, so never called unasked.
+CLICKPY = "https://sql-clickhouse.clickhouse.com/?user=demo"
+DL_DAYS = 7   # recent adoption, the same week for both versions
 
 
 def normalize(name):
     return re.sub(r"[-_.]+", "-", name).lower()
+
+
+def downloads(pairs, days=DL_DAYS):
+    """{(normalized name, version): downloads over the last `days` days}, None when unreachable.
+
+    One query for the whole set. Versions without a download are absent.
+    """
+    pairs = sorted({(normalize(n), v) for n, v in pairs if v})
+    if not pairs:
+        return {}
+    quote = lambda s: "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"
+    wanted = ",".join(f"({quote(n)},{quote(v)})" for n, v in pairs)
+    query = (f"SELECT project, version, sum(count) FROM pypi.pypi_downloads_per_day_by_version"
+             f" WHERE date >= today() - {int(days)} AND (project, version) IN ({wanted})"
+             f" GROUP BY project, version FORMAT TSV")
+    try:
+        request = urllib.request.Request(CLICKPY, data=query.encode())
+        with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            text = response.read().decode()
+    except (OSError, ValueError):
+        return None
+    counts = {}
+    for line in text.splitlines():
+        project, version, count = (line.split("\t") + ["", "", ""])[:3]
+        if count.isdigit():
+            counts[(project, version)] = int(count)
+    return counts
+
+
+def compact(n):
+    """1617 -> '1.6k', 147279746 -> '147M'."""
+    for unit, size in (("G", 1e9), ("M", 1e6), ("k", 1e3)):
+        if n >= size:
+            value = n / size
+            return f"{value:.1f}{unit}" if value < 10 else f"{value:.0f}{unit}"
+    return str(n)
 
 
 def _get(url, attempts=3):
@@ -284,6 +324,17 @@ def outdated(pins, min_days=44, abi=None, requires=None, now=None):
     return rows, missing
 
 
+def add_downloads(rows, days=DL_DAYS):
+    """Put [installed, proposed] recent downloads on each row; False when ClickPy did not answer."""
+    counts = downloads([(r["package"], r["version"]) for r in rows] + [(r["package"], r["to"]) for r in rows], days)
+    if counts is None:
+        return False
+    for row in rows:
+        key = normalize(row["package"])
+        row["downloads"] = [counts.get((key, row["version"]), 0), counts.get((key, row["to"]), 0)]
+    return True
+
+
 HEADINGS = {
     "security": "advisories against the installed version, whatever its age",
     "ready": "newest release that stood {days}+ days and installs here",
@@ -309,6 +360,8 @@ def report(rows, min_days):
         line = f"{row['package']} {row['version']} -> {row['to'] or '?'}"
         if row["to"]:
             line += f"  {row['days']}d"
+        if "downloads" in row and row["to"]:
+            line += "  dl {} -> {}".format(*map(compact, row["downloads"]))
         if row["note"]:
             line += f"  ({row['note']})"
         lines.append(line)

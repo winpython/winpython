@@ -242,6 +242,12 @@ cryptography 50.0.2 -> 51.0.1  2d  (42d to go)
 It works on a `pylock.toml` or `requirements.txt` too: `wppm pylock.toml -o`. `-j` gives
 JSON. It reads PyPI and osv.dev, so it needs network access.
 
+`-dl` adds how many times the current and the proposed versions were downloaded last week:
+`numpy 2.5.3 -> 2.5.4  56d  dl 16M -> 14M`. Downloads show where everyone else already is.
+They come from [ClickPy](https://clickpy.clickhouse.com), a free service of ClickHouse, a
+third party, which reads PyPI's public download logs. Only package names and versions are
+sent, and only with `-dl`. If it does not answer, the report comes without them.
+
 ## Environments you have not installed anything into
 
 `-t` points `wppm` at *another* Python distribution, and `-ws` at a plain directory of
