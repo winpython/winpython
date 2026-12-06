@@ -111,7 +111,7 @@ def test_downloads_split_ready_on_popularity(monkeypatch):
     rows = [{"package": "NumPy", "version": "2.5.3", "to": "2.5.4", "state": "ready", "days": 56, "note": ""},
             {"package": "cachetools", "version": "7.1.4", "to": "7.2.4", "state": "ready", "days": 47,
              "note": "8.0.5 too new: 4d"}]
-    assert outdated.add_downloads(rows) == 0
+    assert outdated.add_downloads(rows) == (0, None)
     assert len(sent) == 1 and "'numpy'" in sent[0] and "'cachetools'" in sent[0]
     assert [r["state"] for r in rows] == ["ready, popular", "ready, not yet popular"]
     assert rows[0]["downloads"] == [16000000, 14000000]
@@ -130,7 +130,7 @@ def test_downloads_unreachable_is_not_fatal(monkeypatch):
     monkeypatch.setattr(outdated.urllib.request, "urlopen", down)
     rows = [{"package": "a", "version": "1", "to": "2", "state": "ready", "note": ""}]
     monkeypatch.setattr(outdated.time, "sleep", lambda s: None)
-    assert outdated.add_downloads(rows) == 1
+    assert outdated.add_downloads(rows) == (1, "OSError")
     assert "downloads" not in rows[0]
 
 
@@ -141,3 +141,33 @@ def test_clickpy_never_called_without_dl(monkeypatch):
     monkeypatch.setattr(outdated.audit, "audit", lambda pins: [])
     rows, missing = outdated.outdated([("a", "1.0")], requires={("a", "1.0"): []})
     assert rows == [] and missing == 1
+
+
+def test_quota_stops_at_once_and_says_until_when(monkeypatch):
+    import io, urllib.error
+    calls = []
+
+    def quota(request, timeout):
+        calls.append(1)
+        body = (b"Code: 201. DB::Exception: Quota for user `demo` for 3600s has been exceeded: "
+                b"result_rows = 60108/60000. Interval will end at 2026-12-06 19:00:00. (QUOTA_EXCEEDED)")
+        raise urllib.error.HTTPError(outdated.CLICKPY, 500, "", {}, io.BytesIO(body))
+
+    monkeypatch.setattr(outdated.urllib.request, "urlopen", quota)
+    monkeypatch.setattr(outdated, "DL_BATCH", 1)
+    pairs = [("a", "1"), ("b", "1"), ("c", "1")]
+    counts, missed, why = outdated.downloads(pairs)
+    assert calls == [1]   # no retry, and no further batch
+    assert missed == {"a", "b", "c"} and counts == {}
+    assert why == "hourly quota of the shared demo user reached, until 2026-12-06 19:00:00 UTC"
+
+
+def test_only_ready_rows_are_asked_and_shown(monkeypatch):
+    sent = fake_clickpy(monkeypatch, "a\t1.0\t1000\na\t1.1\t900\n")
+    rows = [{"package": "a", "version": "1.0", "to": "1.1", "state": "ready", "days": 50, "note": ""},
+            {"package": "b", "version": "2.0", "to": "2.1", "state": "too new", "days": 3, "note": "41d to go"}]
+    outdated.add_downloads(rows)
+    assert "'b'" not in sent[0]
+    text = outdated.report(rows, 44)
+    assert "dl now" in text[1] and text[5].startswith("# ==== TOO NEW") and "dl now" not in text[6]
+    assert text[8] == "b        2.0      2.1        3d  41d to go"

@@ -52,43 +52,66 @@ def normalize(name):
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-DL_BATCH = 50   # projects per query: the demo cuts answers past ~150 kB (200 projects did)
-DL_FLOOR = 100  # versions downloaded less than this in the window are left out, to stay small
+DL_BATCH = 100  # projects per query
+DL_TOP = 5      # most downloaded versions asked per project, besides the current and proposed ones
+# The demo user has an hourly quota of 60000 result rows, shared by everyone.
+# Asking only ready packages, and only these versions, keeps a run near 600.
 
 
 def _clickpy(query):
-    """TSV answer of one query, None on any failure (an optional source never stops the report)."""
+    """(TSV answer, None) or (None, why): never raises, an optional source never stops the report."""
+    why = "no answer"
     for attempt in range(3):
         try:
-            request = urllib.request.Request(CLICKPY, data=query.encode())
+            request = urllib.request.Request(CLICKPY, data=query.encode(), headers={"User-Agent": "wppm"})
             with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-                return response.read().decode()
-        except Exception:   # seen: IncompleteRead on too large an answer, passing 500s
-            time.sleep(1 + 2 * attempt)
-    return None
+                return response.read().decode(), None
+        except urllib.error.HTTPError as exc:
+            try:
+                body = exc.read().decode(errors="replace")
+            except Exception:
+                body = ""
+            if "QUOTA_EXCEEDED" in body:   # retrying only spends more of it
+                end = re.search(r"Interval will end at ([\d-]+ [\d:]+)", body)
+                return None, "hourly quota of the shared demo user reached" + (f", until {end.group(1)} UTC" if end else "")
+            why = f"HTTP {exc.code}"
+        except Exception as exc:   # seen: IncompleteRead on too large an answer
+            why = type(exc).__name__
+        time.sleep(1 + 2 * attempt)
+    return None, why
 
 
-def downloads(names, days=DL_DAYS):
-    """({(normalized name, version): downloads over the last `days` days}, names not answered).
+def downloads(pairs, days=DL_DAYS):
+    """Downloads over the last `days` days, asked of ClickPy for `pairs` of (name, version).
 
-    Every version of the projects downloaded at least DL_FLOOR times, in
-    batches of DL_BATCH projects, one after the other: the demo answers 500
-    now and then, more so to parallel queries. About 1s a batch.
+    Returns ({(normalized name, version): downloads}, names not answered, why).
+    Besides the pairs asked, the DL_TOP most downloaded versions of each
+    project come back too: that is where its users are.
     """
-    names = sorted({normalize(n) for n in names})
+    pairs = sorted({(normalize(n), v) for n, v in pairs if v})
+    names = sorted({n for n, _ in pairs})
     quote = lambda s: "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"
-    queries = [f"SELECT project, version, sum(count) AS n FROM pypi.pypi_downloads_per_day_by_version"
-               f" WHERE date >= today() - {int(days)} AND project IN ({','.join(map(quote, names[i:i + DL_BATCH]))})"
-               f" GROUP BY project, version HAVING n >= {DL_FLOOR} FORMAT TSV"
-               for i in range(0, len(names), DL_BATCH)]
-    answers = [_clickpy(q) for q in queries]
-    missed = {n for i, a in enumerate(answers) if a is None for n in names[i * DL_BATCH:(i + 1) * DL_BATCH]}
-    counts = {}
-    for line in "".join(a for a in answers if a).splitlines():
-        project, version, count = (line.split("\t") + ["", "", ""])[:3]
-        if count.isdigit():
-            counts[(project, version)] = int(count)
-    return counts, missed
+    table, since = "pypi.pypi_downloads_per_day_by_version", f"date >= today() - {int(days)}"
+    counts, missed, why = {}, set(), None
+    for i in range(0, len(names), DL_BATCH):
+        batch = names[i:i + DL_BATCH]
+        wanted = [p for p in pairs if p[0] in batch]
+        query = (f"SELECT project, version, sum(count) AS n FROM {table}"
+                 f" WHERE {since} AND project IN ({','.join(map(quote, batch))})"
+                 f" GROUP BY project, version ORDER BY n DESC LIMIT {DL_TOP} BY project"
+                 f" UNION ALL SELECT project, version, sum(count) AS n FROM {table}"
+                 f" WHERE {since} AND (project, version) IN ({','.join(f'({quote(n)},{quote(v)})' for n, v in wanted)})"
+                 f" GROUP BY project, version FORMAT TSV")
+        text, why_not = (None, why) if why else _clickpy(query)   # after a refusal, ask no more
+        if text is None:
+            missed.update(batch)
+            why = why_not
+            continue
+        for line in text.splitlines():
+            project, version, count = (line.split("\t") + ["", "", ""])[:3]
+            if count.isdigit():
+                counts[(project, version)] = int(count)
+    return counts, missed, why
 
 
 def compact(n):
@@ -345,10 +368,13 @@ def add_downloads(rows, days=DL_DAYS):
     A ready proposal downloaded less than POPULAR times the installed version
     becomes 'ready, not yet popular'. When another newer version is the most
     downloaded, the note says which: that is where everyone went.
-    Returns how many packages ClickPy did not answer for; those rows stay untouched.
+    Only ready rows are asked about: elsewhere downloads decide nothing.
+    Returns (packages ClickPy did not answer for, why); those rows stay as they were.
     """
-    counts, missed = downloads([r["package"] for r in rows], days)
-    for row in rows:
+    ready = [r for r in rows if r["state"] == "ready"]
+    counts, missed, why = downloads([(r["package"], r["version"]) for r in ready]
+                                    + [(r["package"], r["to"]) for r in ready], days)
+    for row in ready:
         key = normalize(row["package"])
         if key in missed:
             continue
@@ -368,7 +394,7 @@ def add_downloads(rows, days=DL_DAYS):
         if row["state"] == "ready":
             row["state"] = "ready, popular" if proposed >= POPULAR * have and proposed else "ready, not yet popular"
     rows.sort(key=lambda r: (list(HEADINGS).index(r["state"]), r["package"].lower()))
-    return len(missed)
+    return len(missed), why
 
 
 HEADINGS = {   # in report order
@@ -399,18 +425,22 @@ def report(rows, min_days):
         table.append(cells + [row["note"]])
     widths = [max(len(c) for c in column) for column in zip(titles, *table)]
 
-    def line(cells):
-        return "  ".join(c.rjust(w) if title in right else c.ljust(w)
-                         for c, w, title in zip(cells, widths, titles)).rstrip()
+    def line(cells, keep):
+        return "  ".join(cells[i].rjust(widths[i]) if titles[i] in right else cells[i].ljust(widths[i])
+                         for i in keep).rstrip()
 
-    lines, state = [], None
+    rule = ["-" * w for w in widths[:-1]] + ["-" * len(titles[-1])]
+    lines, state, keep = [], None, None
     for row, cells in zip(rows, table):
         if row["state"] != state:
             state = row["state"]
-            count = sum(r["state"] == state for r in rows)
+            group = [r for r in rows if r["state"] == state]
+            # downloads are only asked for ready rows: no empty dl columns elsewhere
+            shown = with_dl and any("downloads" in r for r in group)
+            keep = [i for i, title in enumerate(titles) if shown or not title.startswith("dl ")]
             if lines:
                 lines.append("")
-            lines += [f"# ==== {state.upper()} ({count}): {HEADINGS[state].format(days=min_days)} ====",
-                      line(titles), line(["-" * w for w in widths[:-1]] + ["-" * len(titles[-1])])]
-        lines.append(line(cells))
+            lines += [f"# ==== {state.upper()} ({len(group)}): {HEADINGS[state].format(days=min_days)} ====",
+                      line(titles, keep), line(rule, keep)]
+        lines.append(line(cells, keep))
     return lines
