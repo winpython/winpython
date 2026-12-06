@@ -259,7 +259,8 @@ cachetools  7.1.4    7.2.4     47d    3.8M    713k  8.0.5 too new: 4d, most used
 
 The downloads come from [ClickPy](https://clickpy.clickhouse.com), a free service of ClickHouse, a
 third party, which reads PyPI's public download logs. Only package names and versions are
-sent, and only with `-dl`. If it does not answer, the report comes without them.
+sent, and only with `-dl`. If it does not answer, the report comes without them. Its data moves once a day, so
+answers are kept for the day in a local file: a second run asks nothing new.
 
 ## Environments you have not installed anything into
 

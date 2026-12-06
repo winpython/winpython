@@ -2,10 +2,17 @@
 """wppm -o decides offline; only fetching PyPI and osv.dev needs network."""
 from datetime import datetime, timedelta, timezone
 
+import pytest
+
 from wppm import outdated
 
 NOW = datetime(2026, 12, 6, tzinfo=timezone.utc)
 ENV = outdated.marker_environment("cp315")
+
+
+@pytest.fixture(autouse=True)
+def no_real_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(outdated, "CACHE", tmp_path / "clickpy.json")
 
 
 def files(days, *wheels):
@@ -171,3 +178,22 @@ def test_only_ready_rows_are_asked_and_shown(monkeypatch):
     text = outdated.report(rows, 44)
     assert "dl now" in text[1] and text[5].startswith("# ==== TOO NEW") and "dl now" not in text[6]
     assert text[8] == "b        2.0      2.1        3d  41d to go"
+
+
+def test_same_day_answers_come_from_the_cache(monkeypatch):
+    sent = fake_clickpy(monkeypatch, "a\t1.0\t1000\na\t1.1\t900\na\t2.0\t5000\n")
+    first = outdated.downloads([("a", "1.0"), ("a", "1.1"), ("b", "3")])
+    assert outdated.downloads([("A", "1.0"), ("a", "1.1"), ("b", "3")]) == first   # b: asked, no downloads
+    assert len(sent) == 1
+    outdated.downloads([("a", "1.2")])   # a version not asked yet
+    assert len(sent) == 2 and "'b'" not in sent[1]
+
+
+def test_the_cache_is_for_one_day(monkeypatch):
+    sent = fake_clickpy(monkeypatch, "a\t1.0\t1000\n")
+    outdated.downloads([("a", "1.0")])
+    cache = outdated._cache_load("")
+    assert cache["projects"] == {}   # another day: nothing
+    outdated.CACHE.write_text(outdated.CACHE.read_text().replace('"day": "', '"day": "1999'))
+    outdated.downloads([("a", "1.0")])
+    assert len(sent) == 2

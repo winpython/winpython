@@ -10,10 +10,11 @@ Better than `pip list -o` on three points:
     the newest allowed one is, with what holds the rest down.
 Security fixes (osv.dev, as for -sa) are proposed whatever their age.
 
-PyPI's public JSON, no key. Popularity is not measured: no keyless source
-gives downloads per version. Having stood `min_days` is the free stand-in.
+PyPI's public JSON, no key. Having stood `min_days` is the stand-in for
+popularity; -dl measures it, from ClickPy, on request only.
 """
 import json
+import os
 import re
 import sys
 import sysconfig
@@ -56,6 +57,28 @@ DL_BATCH = 100  # projects per query
 DL_TOP = 5      # most downloaded versions asked per project, besides the current and proposed ones
 # The demo user has an hourly quota per caller IP: 60 queries, 60000 result rows.
 # Asking only ready packages, and only these versions, keeps a run near 600 rows.
+# ClickPy's data moves once a day, so answers are kept for the day (UTC) in a local
+# file: a second run that day asks nothing it already knows.
+CACHE = Path(os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_CACHE_HOME")
+             or Path.home() / ".cache") / "wppm" / "clickpy.json"
+
+
+def _cache_load(day):
+    try:
+        cache = json.loads(CACHE.read_text(encoding="utf-8"))
+        if cache.get("day") == day:
+            return cache
+    except Exception:   # missing, unreadable or another day: start afresh
+        pass
+    return {"day": day, "projects": {}}
+
+
+def _cache_save(cache):
+    try:
+        CACHE.parent.mkdir(parents=True, exist_ok=True)
+        CACHE.write_text(json.dumps(cache, sort_keys=True), encoding="utf-8")
+    except OSError:   # a cache that cannot be written only costs a query
+        pass
 
 
 def _clickpy(query):
@@ -87,12 +110,19 @@ def downloads(pairs, days=DL_DAYS):
     Returns ({(normalized name, version): downloads}, names not answered, why).
     Besides the pairs asked, the DL_TOP most downloaded versions of each
     project come back too: that is where its users are.
+    What was answered today is read from CACHE rather than asked again.
     """
     pairs = sorted({(normalize(n), v) for n, v in pairs if v})
+    cache = _cache_load(f"{datetime.now(timezone.utc):%Y-%m-%d} {int(days)}d")
+    known = cache["projects"]
+    counts, missed, why = {}, set(), None
+    for name, version in pairs:   # already answered today: no question
+        if name in known and version in known[name]["asked"]:
+            counts.update({(name, v): n for v, n in known[name]["counts"].items()})
+    pairs = [(n, v) for n, v in pairs if not (n in known and v in known[n]["asked"])]
     names = sorted({n for n, _ in pairs})
     quote = lambda s: "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"
     table, since = "pypi.pypi_downloads_per_day_by_version", f"date >= today() - {int(days)}"
-    counts, missed, why = {}, set(), None
     for i in range(0, len(names), DL_BATCH):
         batch = names[i:i + DL_BATCH]
         wanted = [p for p in pairs if p[0] in batch]
@@ -107,10 +137,18 @@ def downloads(pairs, days=DL_DAYS):
             missed.update(batch)
             why = why_not
             continue
+        for name in batch:
+            known.setdefault(name, {"asked": [], "counts": {}})
+        for name, version in wanted:   # a version not in the answer had no downloads: known too
+            if version not in known[name]["asked"]:
+                known[name]["asked"].append(version)
         for line in text.splitlines():
             project, version, count = (line.split("\t") + ["", "", ""])[:3]
             if count.isdigit():
                 counts[(project, version)] = int(count)
+                if project in known:
+                    known[project]["counts"][version] = int(count)
+        _cache_save(cache)
     return counts, missed, why
 
 
