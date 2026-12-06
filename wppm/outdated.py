@@ -406,13 +406,13 @@ def add_downloads(rows, days=DL_DAYS):
     A ready proposal downloaded less than POPULAR times the installed version
     becomes 'ready, not yet popular'. When another newer version is the most
     downloaded, the note says which: that is where everyone went.
-    Only ready rows are asked about: elsewhere downloads decide nothing.
+    Only security and ready rows are asked about: elsewhere downloads decide nothing.
     Returns (packages ClickPy did not answer for, why); those rows stay as they were.
     """
-    ready = [r for r in rows if r["state"] == "ready"]
-    counts, missed, why = downloads([(r["package"], r["version"]) for r in ready]
-                                    + [(r["package"], r["to"]) for r in ready], days)
-    for row in ready:
+    asked = [r for r in rows if r["state"] in ("security", "ready")]
+    counts, missed, why = downloads([(r["package"], r["version"]) for r in asked]
+                                    + [(r["package"], r["to"]) for r in asked], days)
+    for row in asked:
         key = normalize(row["package"])
         if key in missed:
             continue
@@ -446,6 +446,9 @@ HEADINGS = {   # in report order
 }
 
 
+DL_TITLES = ["current dl/wk", "proposed dl/wk"]   # downloads of each, last week
+
+
 def report(rows, min_days):
     """The text report: a table, its columns aligned across all groups.
 
@@ -453,8 +456,8 @@ def report(rows, min_days):
     column titles, so it stands out on a console. Plain ASCII: any codepage.
     """
     with_dl = any("downloads" in r for r in rows)
-    titles = ["package", "current", "proposed", "age"] + (["dl now", "dl new"] if with_dl else []) + ["note"]
-    right = {"age", "dl now", "dl new"}   # numbers align on the right
+    titles = ["package", "current", "proposed", "age"] + (DL_TITLES if with_dl else []) + ["note"]
+    right = {"age", *DL_TITLES}   # numbers align on the right
     table = []
     for row in rows:
         cells = [row["package"], row["version"], row["to"] or "?", f"{row['days']}d" if row["to"] else ""]
@@ -473,9 +476,9 @@ def report(rows, min_days):
         if row["state"] != state:
             state = row["state"]
             group = [r for r in rows if r["state"] == state]
-            # downloads are only asked for ready rows: no empty dl columns elsewhere
+            # downloads are only asked for some rows: no empty columns elsewhere
             shown = with_dl and any("downloads" in r for r in group)
-            keep = [i for i, title in enumerate(titles) if shown or not title.startswith("dl ")]
+            keep = [i for i, title in enumerate(titles) if shown or title not in DL_TITLES]
             if lines:
                 lines.append("")
             lines += [f"# ==== {state.upper()} ({len(group)}): {HEADINGS[state].format(days=min_days)} ====",

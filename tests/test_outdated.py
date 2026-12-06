@@ -125,10 +125,10 @@ def test_downloads_split_ready_on_popularity(monkeypatch):
     assert rows[1]["note"] == "8.0.5 too new: 4d, most used 15M"   # not 5.5.2: older than yours
     text = outdated.report(rows, 44)
     assert text[0].startswith("# ==== READY, POPULAR (1)")
-    assert text[1] == "package     current  proposed  age  dl now  dl new  note"
-    assert text[3] == "NumPy       2.5.3    2.5.4     56d     16M     14M"
+    assert text[1] == "package     current  proposed  age  current dl/wk  proposed dl/wk  note"
+    assert text[3] == "NumPy       2.5.3    2.5.4     56d            16M             14M"
     assert text[4] == "" and text[5].startswith("# ==== READY, NOT YET POPULAR (1)")
-    assert text[8] == "cachetools  7.1.4    7.2.4     47d    3.8M    713k  8.0.5 too new: 4d, most used 15M"
+    assert text[8] == "cachetools  7.1.4    7.2.4     47d           3.8M            713k  8.0.5 too new: 4d, most used 15M"
 
 
 def test_downloads_unreachable_is_not_fatal(monkeypatch):
@@ -176,7 +176,7 @@ def test_only_ready_rows_are_asked_and_shown(monkeypatch):
     outdated.add_downloads(rows)
     assert "'b'" not in sent[0]
     text = outdated.report(rows, 44)
-    assert "dl now" in text[1] and text[5].startswith("# ==== TOO NEW") and "dl now" not in text[6]
+    assert "dl/wk" in text[1] and text[5].startswith("# ==== TOO NEW") and "dl/wk" not in text[6]
     assert text[8] == "b        2.0      2.1        3d  41d to go"
 
 
@@ -197,3 +197,11 @@ def test_the_cache_is_for_one_day(monkeypatch):
     outdated.CACHE.write_text(outdated.CACHE.read_text().replace('"day": "', '"day": "1999'))
     outdated.downloads([("a", "1.0")])
     assert len(sent) == 2
+
+
+def test_security_rows_get_downloads_but_stay_security(monkeypatch):
+    sent = fake_clickpy(monkeypatch, "m\t1.3\t1000\nm\t1.4\t10\n")
+    rows = [{"package": "m", "version": "1.3", "to": "1.4", "state": "security", "days": 3, "note": "GHSA-x"}]
+    outdated.add_downloads(rows)
+    assert "'m'" in sent[0]
+    assert (rows[0]["state"], rows[0]["downloads"]) == ("security", [1000, 10])

@@ -245,16 +245,17 @@ jellyfish  0.8.7    1.3.0     51d  no cp315t wheel
 It works on a `pylock.toml` or `requirements.txt` too: `wppm pylock.toml -o`. `-j` gives
 JSON. It reads PyPI and osv.dev, so it needs network access.
 
-`-dl` adds how many times the current and the proposed versions were downloaded last week.
+`-dl` adds how many times the current and the proposed versions were downloaded last week,
+for security and ready proposals.
 Downloads show where everyone else already is. Ready proposals split in two: popular, and
 not yet popular (downloaded less than half as much as yours). When most users went to yet
 another version, the line says so:
 
 ```console
 # ==== READY, NOT YET POPULAR (23): stood 44+ days and installs here, but downloaded less than 50% as much as yours ====
-package     current  proposed  age  dl now  dl new  note
-----------  -------  --------  ---  ------  ------  ----
-cachetools  7.1.4    7.2.4     47d    3.8M    713k  8.0.5 too new: 4d, most used 15M
+package     current  proposed  age  current dl/wk  proposed dl/wk  note
+----------  -------  --------  ---  -------------  --------------  ----
+cachetools  7.1.4    7.2.4     47d           3.8M            713k  8.0.5 too new: 4d, most used 15M
 ```
 
 The downloads come from [ClickPy](https://clickpy.clickhouse.com), a free service of ClickHouse, a
