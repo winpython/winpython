@@ -263,6 +263,17 @@ third party, which reads PyPI's public download logs. Only package names and ver
 sent, and only with `-dl`. If it does not answer, the report comes without them. Its data moves once a day, so
 answers are kept for the day in a local file: a second run asks nothing new.
 
+`-rq` takes the proposals. It prints the requirements file again, with the security and
+ready upgrades in it. With `-dl`, "not yet popular" ones wait. Every other line stays as
+written. If the file pins hashes, the new versions get the hashes of the files that install
+here, so it still works with `pip install --require-hashes`. `-v` adds dated comments on
+what changed and what waits:
+
+```console
+$ wppm requir.txt -o -rq > requir_new.txt
+# 469 packages checked for cp315t: 3 security; 102 ready; 15 held; 75 too new; 104 upgrades taken
+```
+
 ## Environments you have not installed anything into
 
 `-t` points `wppm` at *another* Python distribution, and `-ws` at a plain directory of

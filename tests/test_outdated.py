@@ -205,3 +205,55 @@ def test_security_rows_get_downloads_but_stay_security(monkeypatch):
     outdated.add_downloads(rows)
     assert "'m'" in sent[0]
     assert (rows[0]["state"], rows[0]["downloads"]) == ("security", [1000, 10])
+
+
+def test_wheel_hashes_are_those_pip_may_pick():
+    files = [{"filename": "c-1-cp315-cp315t-win_amd64.whl", "digests": {"sha256": "t"}},
+             {"filename": "c-1-cp315-cp315-win_amd64.whl", "digests": {"sha256": "g"}},
+             {"filename": "c-1-py3-none-any.whl", "digests": {"sha256": "p"}},
+             {"filename": "c-1.tar.gz", "digests": {"sha256": "s"}}]
+    assert outdated.wheel_hashes(files, "cp315t", "win_amd64") == ["p", "t"]
+    assert outdated.wheel_hashes(files[3:], "cp315t", "win_amd64") == ["s"]   # no wheel: the sdist
+
+
+HASHED = ["# my own note",
+          "aiofile==3.12.3 \\",
+          "    --hash=sha256:old1",
+          "Bokeh==3.9.2 \\",
+          "    --hash=sha256:old2",
+          "numpy==2.5.3 ; sys_platform == 'win32' \\",
+          "    --hash=sha256:old3",
+          "pip==26.0"]
+ROWS = [{"package": "numpy", "version": "2.5.3", "to": "2.5.4", "state": "ready, popular", "days": 56,
+         "note": "", "hashes": ["new1", "new2"]},
+        {"package": "bokeh", "version": "3.9.2", "to": "3.10.1", "state": "held", "days": 54,
+         "note": "capped by panel 1.9.4: <3.10.0"},
+        {"package": "pip", "version": "26.0", "to": "26.1", "state": "security", "days": 3,
+         "note": "GHSA-x", "hashes": ["new3"]}]
+
+
+def test_propose_swaps_version_and_hashes_and_keeps_the_rest():
+    lines, taken = outdated.propose(ROWS, HASHED)
+    assert taken == 2
+    assert lines == ["# my own note",
+                     "aiofile==3.12.3 \\", "    --hash=sha256:old1",
+                     "Bokeh==3.9.2 \\", "    --hash=sha256:old2",
+                     "numpy==2.5.4 ; sys_platform == 'win32' \\",
+                     "    --hash=sha256:new1 \\", "    --hash=sha256:new2",
+                     "pip==26.1"]
+
+
+def test_propose_verbose_says_why_in_dated_comments():
+    lines, _ = outdated.propose(ROWS, HASHED, verbose=True, title="requir.txt ")
+    assert lines[0].startswith("# requir.txt with wppm -o proposals, 20")
+    assert "# 3.10.1 waits: held, capped by panel 1.9.4: <3.10.0" in lines
+    assert "# 2.5.3 -> 2.5.4: ready, popular, 56d" in lines
+    assert all(text.startswith(("#", " ")) or "==" in text for text in lines)
+
+
+def test_propose_without_a_hash_keeps_a_hashed_pin():
+    rows = [dict(ROWS[0], hashes=[])]
+    lines, taken = outdated.propose(rows, HASHED)
+    assert taken == 0 and lines == HASHED
+    lines, taken = outdated.propose(rows, ["numpy==2.5.3"])   # no hashes in the file: none needed
+    assert (taken, lines) == (1, ["numpy==2.5.4"])

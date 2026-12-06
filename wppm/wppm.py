@@ -356,6 +356,8 @@ def main(test=False):
                         help="propose upgrades that stood DAYS (44) days, still have a wheel here and no cap in the set,\nplus security fixes whatever their age: wppm -o, wppm pylock.toml -o 60")
     parser.add_argument("-dl", "--downloads", action="store_true",
                         help="with -o, add last-week downloads of the current and proposed versions,\nasked from ClickPy (clickhouse.com, a third party): wppm -o -dl")
+    parser.add_argument("-rq", "--requirements", action="store_true",
+                        help="with -o, print the set with the security and ready proposals taken, as a requirements file\n(hashes too, if it had them): wppm requir.txt -o -rq > requir_new.txt")
     parser.add_argument("-j", "--json", dest="json", action="store_true", help="machine-readable JSON output (with -p, -r, -ls, -md, -tl): wppm -p pandas[.] -j")
     parser.add_argument("-t", dest="target", default=sys.prefix, help=f'path to target Python distribution (default: "{sys.prefix}")')
     parser.add_argument("-i", "--install", action="store_true", help="install a given package wheel or pylock file (use pip for more features)")
@@ -421,16 +423,26 @@ def main(test=False):
         if args.downloads:
             missed, why = outdated.add_downloads(rows)
             if missed:
-                print(f"# ClickPy did not answer for {missed} ready packages ({why}): no download counts for them", file=sys.stderr)
-        if args.json:
-            print(json.dumps(rows, indent=4))
+                print(f"# ClickPy did not answer for {missed} packages ({why}): no download counts for them", file=sys.stderr)
+        taken = None
+        if args.requirements:
+            if source and source.suffix != ".toml":
+                lines = source.read_text(encoding="utf-8").splitlines()
+            else:
+                lines = [f"{n}=={v}" for n, v in sorted(pins, key=lambda p: p[0].lower())]
+            lines, taken = outdated.propose(rows, lines, args.verbose, f"{source.name} " if source else "")
+            for line in lines:
+                print(line)
+        elif args.json:
+            print(json.dumps([{k: v for k, v in r.items() if k != "hashes"} for r in rows], indent=4))
         else:
             for line in outdated.report(rows, args.outdated):
                 print(line)
         counts = "; ".join(f"{n} {s}" for s in outdated.HEADINGS if (n := sum(r["state"] == s for r in rows)))
         print(f"# {len(pins)} packages checked for {abi}: {counts}"
               + (f", {missing} not on PyPI" if missing else "")
-              + (f"; dl = downloads of the last {outdated.DL_DAYS} days, current -> proposed" if args.downloads else ""),
+              + (f"; dl/wk = downloads of the last {outdated.DL_DAYS} days" if args.downloads and taken is None else "")
+              + (f"; {taken} upgrades taken" if taken is not None else ""),
               file=sys.stderr)
         sys.exit()
     if args.pipdown or args.pipup:

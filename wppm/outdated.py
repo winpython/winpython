@@ -232,6 +232,13 @@ def has_wheel(files, abi, plat):
     return any(wheel_fits(f["filename"], abi, plat) for f in files)
 
 
+def wheel_hashes(files, abi, plat):
+    """sha256 of the files pip may pick here: the wheels that fit, else the sdists."""
+    files = [f for f in files if not f.get("yanked")]
+    fit = [f for f in files if wheel_fits(f["filename"], abi, plat)] or [f for f in files if not f["filename"].endswith(".whl")]
+    return sorted({f["digests"]["sha256"] for f in fit if (f.get("digests") or {}).get("sha256")})
+
+
 def released(files):
     stamps = [f["upload_time_iso_8601"] for f in files if f.get("upload_time_iso_8601")]
     return datetime.fromisoformat(min(stamps).replace("Z", "+00:00")) if stamps else None
@@ -333,6 +340,8 @@ def assess(name, installed, meta, min_days, abi, plat, caps, now, security=None)
                 notes.append(f"no {abi} wheel")
         if security["to"] and blockers(security["to"]):
             notes.append(cap_text(blockers(security["to"])))
+        if target and installable(target):
+            row["hashes"] = wheel_hashes(target[3], abi, plat)
         row["note"] = ", ".join(notes)
         return row
 
@@ -341,7 +350,7 @@ def assess(name, installed, meta, min_days, abi, plat, caps, now, security=None)
     newest = newer[-1]
     if good:
         best = good[-1]
-        row.update(state="ready", to=best[1], days=best[2])
+        row.update(state="ready", to=best[1], days=best[2], hashes=wheel_hashes(best[3], abi, plat))
         if best is not aged[-1]:
             held = aged[-1]
             notes.append(f"{held[1]} held: " + (cap_text(blockers(held[1])) if blockers(held[1]) else f"no {abi} wheel"))
@@ -485,3 +494,56 @@ def report(rows, min_days):
                       line(titles, keep), line(rule, keep)]
         lines.append(line(cells, keep))
     return lines
+
+
+TAKEN = ("security", "ready", "ready, popular")   # 'not yet popular', held and too new wait
+PIN = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*===?\s*([^\s;#\\]+)")
+
+
+def propose(rows, lines, verbose=False, title=""):
+    """The requirements `lines` with the proposals taken: (lines, upgrades taken).
+
+    Everything else is kept as written. A pin written with --hash gets the
+    hashes of the files pip may pick here for the new version, so the result
+    still installs with --require-hashes. -v (verbose) says what changed and
+    what waits, in dated comments: the output stays a requirements file.
+    """
+    by_name = {normalize(r["package"]): r for r in rows}
+    entries, entry = [], []
+    for text in lines:   # a pin and its continuation lines are one entry
+        entry.append(text)
+        if not text.rstrip().endswith("\\"):
+            entries.append(entry)
+            entry = []
+    if entry:
+        entries.append(entry)
+    out = [f"# {title}with wppm -o proposals, {datetime.now():%Y-%m-%d %H:%M:%S}"] if verbose else []
+    taken = 0
+    for entry in entries:
+        match = PIN.match(entry[0])
+        row = by_name.get(normalize(match.group(1))) if match else None
+        if not row or match.group(2) != row["version"]:
+            out += entry
+            continue
+        hashed = any("--hash=" in text for text in entry)
+        # taken: proposed, installs here, and with a hash when the file pins hashes
+        if row["state"] in TAKEN and "hashes" in row and (row["hashes"] or not hashed):
+            entry = [entry[0][:match.start(2)] + row["to"] + entry[0][match.end(2):]] + entry[1:]
+            if hashed:   # old hashes out, new ones in, one per line as pip writes them
+                bare = [re.sub(r"\s*--hash=\S+", "", text).rstrip(" \\") for text in entry]
+                new = bare[:1] + [text for text in bare[1:] if text.strip()]
+                new += [f"    --hash=sha256:{h}" for h in row["hashes"]]
+                new = [text + " \\" for text in new[:-1]] + new[-1:]
+            else:
+                new = entry
+            if verbose:
+                out.append(f"# {row['version']} -> {row['to']}: {row['state']}, {row['days']}d"
+                           + (f", {row['note']}" if row["note"] else ""))
+            out += new
+            taken += 1
+        else:
+            if verbose:
+                why = row["note"] if row["state"] not in TAKEN else "no file for this Python on PyPI"
+                out.append(f"# {row['to']} waits: {row['state']}" + (f", {why}" if why else ""))
+            out += entry
+    return out, taken
