@@ -285,20 +285,27 @@ def outdated(pins, min_days=44, abi=None, requires=None, now=None):
 
 
 HEADINGS = {
-    "security": "security: advisories against the installed version, whatever its age",
-    "ready": "ready: newest release that stood {days}+ days and installs here",
-    "held": "held: newer releases stood {days}+ days, none installs here",
-    "too new": "too new: nothing newer has stood {days} days yet",
+    "security": "advisories against the installed version, whatever its age",
+    "ready": "newest release that stood {days}+ days and installs here",
+    "held": "newer releases stood {days}+ days, none installs here",
+    "too new": "nothing newer has stood {days} days yet",
 }
 
 
 def report(rows, min_days):
-    """The text report: one line per package, grouped by state."""
+    """The text report: one line per package, grouped by state.
+
+    Each group opens with a blank line and a ruled, upper-case heading, so it
+    stands out on a console; still a comment, so the output stays reusable.
+    """
     lines, state = [], None
     for row in rows:
         if row["state"] != state:
             state = row["state"]
-            lines.append(f"# {HEADINGS[state].format(days=min_days)}")
+            count = sum(r["state"] == state for r in rows)
+            if lines:
+                lines.append("")
+            lines.append(f"# ==== {state.upper()} ({count}): {HEADINGS[state].format(days=min_days)} ====")
         line = f"{row['package']} {row['version']} -> {row['to'] or '?'}"
         if row["to"]:
             line += f"  {row['days']}d"

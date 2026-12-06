@@ -225,14 +225,17 @@ is not is proposed. Security fixes come first, whatever their age.
 
 ```console
 $ wppm -o -t D:\WPy64-31521b1\python
-# security: advisories against the installed version, whatever its age
+# ==== SECURITY (2): advisories against the installed version, whatever its age ====
 GitPython 3.1.62 -> 3.2.1  53d  (7 advisories)
-# ready: newest release that stood 44+ days and installs here
+
+# ==== READY (93): newest release that stood 44+ days and installs here ====
 numpy 2.5.3 -> 2.5.4  56d  (2.5.5 too new: 20d)
-# held: newer releases stood 44+ days, none installs here
+
+# ==== HELD (15): newer releases stood 44+ days, none installs here ====
 bokeh 3.9.2 -> 3.10.1  54d  (capped by panel 1.9.4: <3.10.0,>=3.7.0)
 jellyfish 0.8.7 -> 1.3.0  51d  (no cp315t wheel)
-# too new: nothing newer has stood 44 days yet
+
+# ==== TOO NEW (80): nothing newer has stood 44 days yet ====
 cryptography 50.0.2 -> 51.0.1  2d  (42d to go)
 ```
 
