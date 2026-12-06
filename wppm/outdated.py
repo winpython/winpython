@@ -1,0 +1,549 @@
+# -*- coding: utf-8 -*-
+"""Upgrades worth taking for a set of pinned packages: aged, installable, uncapped.
+
+Better than `pip list -o` on three points:
+  * age: a release is proposed once it has stood `min_days`, so the newest
+    release of the day is not offered before others have tried it;
+  * wheels: a version that drops the wheel this interpreter needs (cp315t...)
+    is not proposed, an older one that still has it is;
+  * caps: a version another package of the set forbids is not proposed either,
+    the newest allowed one is, with what holds the rest down.
+Security fixes (osv.dev, as for -sa) are proposed whatever their age.
+
+PyPI's public JSON, no key. Having stood `min_days` is the stand-in for
+popularity; -dl measures it, from ClickPy, on request only.
+"""
+import json
+import os
+import re
+import sys
+import sysconfig
+import time
+import urllib.error
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from pathlib import Path
+
+try:
+    from packaging.markers import default_environment
+    from packaging.requirements import Requirement
+    from packaging.version import Version
+except ImportError:
+    from pip._vendor.packaging.markers import default_environment
+    from pip._vendor.packaging.requirements import Requirement
+    from pip._vendor.packaging.version import Version
+
+from . import audit
+
+PYPI = "https://pypi.org/pypi"
+TIMEOUT = 30
+JOBS = 12
+# Downloads per version, only with -dl: ClickHouse's public ClickPy demo, no key,
+# fed by the PSF's PyPI download logs. A third party, so never called unasked.
+CLICKPY = "https://sql-clickhouse.clickhouse.com/?user=demo"
+DL_DAYS = 7   # recent adoption, the same week for every version
+# ready splits on this with -dl: the proposal is popular when it got at least
+# this share of the downloads the installed version got. cachetools 7.2.4 got
+# 0.19 of 7.1.4's: everyone skipped it for 8.0.
+POPULAR = 0.5
+
+
+def normalize(name):
+    return re.sub(r"[-_.]+", "-", name).lower()
+
+
+DL_BATCH = 100  # projects per query
+DL_TOP = 5      # most downloaded versions asked per project, besides the current and proposed ones
+# The demo user has an hourly quota per caller IP: 60 queries, 60000 result rows.
+# Asking only ready packages, and only these versions, keeps a run near 600 rows.
+# ClickPy's data moves once a day, so answers are kept for the day (UTC) in a local
+# file: a second run that day asks nothing it already knows.
+CACHE = Path(os.environ.get("LOCALAPPDATA") or os.environ.get("XDG_CACHE_HOME")
+             or Path.home() / ".cache") / "wppm" / "clickpy.json"
+
+
+def _cache_load(day):
+    try:
+        cache = json.loads(CACHE.read_text(encoding="utf-8"))
+        if cache.get("day") == day:
+            return cache
+    except Exception:   # missing, unreadable or another day: start afresh
+        pass
+    return {"day": day, "projects": {}}
+
+
+def _cache_save(cache):
+    try:
+        CACHE.parent.mkdir(parents=True, exist_ok=True)
+        CACHE.write_text(json.dumps(cache, sort_keys=True), encoding="utf-8")
+    except OSError:   # a cache that cannot be written only costs a query
+        pass
+
+
+def _clickpy(query):
+    """(TSV answer, None) or (None, why): never raises, an optional source never stops the report."""
+    why = "no answer"
+    for attempt in range(3):
+        try:
+            request = urllib.request.Request(CLICKPY, data=query.encode(), headers={"User-Agent": "wppm"})
+            with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+                return response.read().decode(), None
+        except urllib.error.HTTPError as exc:
+            try:
+                body = exc.read().decode(errors="replace")
+            except Exception:
+                body = ""
+            if "QUOTA_EXCEEDED" in body:   # retrying only spends more of it
+                end = re.search(r"Interval will end at ([\d-]+ [\d:]+)", body)
+                return None, "hourly ClickPy quota for this address reached" + (f", until {end.group(1)} UTC" if end else "")
+            why = f"HTTP {exc.code}"
+        except Exception as exc:   # seen: IncompleteRead on too large an answer
+            why = type(exc).__name__
+        time.sleep(1 + 2 * attempt)
+    return None, why
+
+
+def downloads(pairs, days=DL_DAYS):
+    """Downloads over the last `days` days, asked of ClickPy for `pairs` of (name, version).
+
+    Returns ({(normalized name, version): downloads}, names not answered, why).
+    Besides the pairs asked, the DL_TOP most downloaded versions of each
+    project come back too: that is where its users are.
+    What was answered today is read from CACHE rather than asked again.
+    """
+    pairs = sorted({(normalize(n), v) for n, v in pairs if v})
+    cache = _cache_load(f"{datetime.now(timezone.utc):%Y-%m-%d} {int(days)}d")
+    known = cache["projects"]
+    counts, missed, why = {}, set(), None
+    for name, version in pairs:   # already answered today: no question
+        if name in known and version in known[name]["asked"]:
+            counts.update({(name, v): n for v, n in known[name]["counts"].items()})
+    pairs = [(n, v) for n, v in pairs if not (n in known and v in known[n]["asked"])]
+    names = sorted({n for n, _ in pairs})
+    quote = lambda s: "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"
+    table, since = "pypi.pypi_downloads_per_day_by_version", f"date >= today() - {int(days)}"
+    for i in range(0, len(names), DL_BATCH):
+        batch = names[i:i + DL_BATCH]
+        wanted = [p for p in pairs if p[0] in batch]
+        query = (f"SELECT project, version, sum(count) AS n FROM {table}"
+                 f" WHERE {since} AND project IN ({','.join(map(quote, batch))})"
+                 f" GROUP BY project, version ORDER BY n DESC LIMIT {DL_TOP} BY project"
+                 f" UNION ALL SELECT project, version, sum(count) AS n FROM {table}"
+                 f" WHERE {since} AND (project, version) IN ({','.join(f'({quote(n)},{quote(v)})' for n, v in wanted)})"
+                 f" GROUP BY project, version FORMAT TSV")
+        text, why_not = (None, why) if why else _clickpy(query)   # after a refusal, ask no more
+        if text is None:
+            missed.update(batch)
+            why = why_not
+            continue
+        for name in batch:
+            known.setdefault(name, {"asked": [], "counts": {}})
+        for name, version in wanted:   # a version not in the answer had no downloads: known too
+            if version not in known[name]["asked"]:
+                known[name]["asked"].append(version)
+        for line in text.splitlines():
+            project, version, count = (line.split("\t") + ["", "", ""])[:3]
+            if count.isdigit():
+                counts[(project, version)] = int(count)
+                if project in known:
+                    known[project]["counts"][version] = int(count)
+        _cache_save(cache)
+    return counts, missed, why
+
+
+def compact(n):
+    """1617 -> '1.6k', 147279746 -> '147M'."""
+    for unit, size in (("G", 1e9), ("M", 1e6), ("k", 1e3)):
+        if n >= size:
+            value = n / size
+            return f"{value:.1f}{unit}" if value < 10 else f"{value:.0f}{unit}"
+    return str(n)
+
+
+def _get(url, attempts=3):
+    """PyPI JSON, None for 404; retried, so a dropped connection is not 'no such package'."""
+    for attempt in range(attempts):
+        try:
+            with urllib.request.urlopen(url, timeout=TIMEOUT) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as exc:
+            if exc.code == 404:
+                return None
+        except (OSError, ValueError):
+            pass
+        time.sleep(1 + attempt)
+    return None
+
+
+def target_abi(target=None):
+    """'cp314', 'cp315t'... of the target Python, read from files: no process spawned.
+
+    `target` is a distribution directory or its python.exe; None is the running
+    interpreter. A Windows install has python3XY.dll (python3XYt.dll when
+    free-threaded) next to python.exe.
+    """
+    if target:
+        root = Path(target)
+        root = root.parent if root.suffix.lower() == ".exe" else root
+        found = [re.fullmatch(r"python(\d)(\d+)(t?)\.dll", p.name, re.I) for p in root.glob("python3*.dll")]
+        found = sorted((int(m[2]), m[3].lower(), m[1]) for m in found if m)
+        if found:
+            minor, free, major = found[-1]
+            return f"cp{major}{minor}{free}"
+    free = "t" if sysconfig.get_config_var("Py_GIL_DISABLED") else ""
+    return f"cp{sys.version_info.major}{sys.version_info.minor}{free}"
+
+
+def marker_environment(abi):
+    """Marker environment of the running machine, with the Python version of `abi`."""
+    major, minor = abi[2], abi[3:].rstrip("t")
+    return dict(default_environment(), python_version=f"{major}.{minor}", python_full_version=f"{major}.{minor}.0")
+
+
+def platform_tag():
+    """The wheel platform to require, None off Windows (any platform then counts)."""
+    if sys.platform != "win32":
+        return None
+    return "win_arm64" if "arm" in sysconfig.get_platform().lower() else "win_amd64"
+
+
+def wheel_fits(filename, abi, plat):
+    """Can this wheel install on `abi` (cp314, cp314t) and `plat`?"""
+    if not filename.endswith(".whl"):
+        return False
+    pythons, abis, plats = filename[:-4].split("-")[-3:]
+    if plat and not any(p == "any" or p == plat for p in plats.split(".")):
+        return False
+    pythons, abis = pythons.split("."), abis.split(".")
+    if abi in abis:
+        return True
+    if "none" in abis:
+        return any(p in ("py3", f"py{abi[2]}", abi.rstrip("t")) or p.startswith("py3") for p in pythons)
+    # abi3 does not load free-threaded; abi3t (PEP 803, 3.15+) is its free-threaded counterpart
+    stable = "abi3t" if abi.endswith("t") else "abi3"
+    if stable in abis:
+        mine = int(abi[3:].rstrip("t"))
+        return any(p.startswith("cp3") and p[3:].isdigit() and int(p[3:]) <= mine for p in pythons)
+    return False
+
+
+def has_wheel(files, abi, plat):
+    return any(wheel_fits(f["filename"], abi, plat) for f in files)
+
+
+def wheel_hashes(files, abi, plat):
+    """sha256 of the files pip may pick here: the wheels that fit, else the sdists."""
+    files = [f for f in files if not f.get("yanked")]
+    fit = [f for f in files if wheel_fits(f["filename"], abi, plat)] or [f for f in files if not f["filename"].endswith(".whl")]
+    return sorted({f["digests"]["sha256"] for f in fit if (f.get("digests") or {}).get("sha256")})
+
+
+def released(files):
+    stamps = [f["upload_time_iso_8601"] for f in files if f.get("upload_time_iso_8601")]
+    return datetime.fromisoformat(min(stamps).replace("Z", "+00:00")) if stamps else None
+
+
+def _version(text):
+    try:
+        return Version(text)
+    except Exception:
+        return None
+
+
+def survey(requires, environment):
+    """Version caps in the set: {name: [(by, by_version, specifier, extra)]}.
+
+    `requires` is {(name, version): [Requires-Dist strings]}. A requirement
+    gated on an extra only binds when something in the set asks for that
+    extra unconditionally, as spyder does for python-lsp-server[all].
+    """
+    parsed = {}
+    for owner, texts in requires.items():
+        parsed[owner] = []
+        for text in texts or []:
+            try:
+                parsed[owner].append(Requirement(text))
+            except Exception:
+                pass
+
+    def active(req, extra):
+        try:
+            return req.marker is None or req.marker.evaluate(dict(environment, extra=extra))
+        except Exception:
+            return True
+
+    asked = {}
+    for owner, reqs in parsed.items():
+        for req in reqs:
+            if req.extras and active(req, ""):
+                asked.setdefault(normalize(req.name), set()).update(req.extras)
+    caps = {}
+    for (name, version), reqs in parsed.items():
+        extras = [""] + sorted(asked.get(normalize(name), ()))
+        for req in reqs:
+            if not req.specifier:
+                continue
+            extra = next((e for e in extras if active(req, e)), None)
+            if extra is not None:
+                caps.setdefault(normalize(req.name), []).append((name, version, req.specifier, extra))
+    return caps
+
+
+def assess(name, installed, meta, min_days, abi, plat, caps, now, security=None):
+    """One row: {package, version, state, to, days, note}, or None when nothing newer.
+
+    state is security, ready, held (newer exists, none installs here) or
+    too new (nothing newer has stood min_days yet).
+    """
+    releases = (meta or {}).get("releases") or {}
+    mine = _version(installed)
+    if mine is None:
+        return None
+    allow_pre = mine.is_prerelease   # a 3.15 build living on betas keeps seeing betas
+    newer = []
+    for text, files in releases.items():
+        v = _version(text)
+        if v is None or v <= mine or not files or all(f.get("yanked") for f in files):
+            continue
+        if v.is_prerelease and not allow_pre:
+            continue
+        when = released(files)
+        newer.append((v, text, (now - when).days if when else 0, files))
+    newer.sort()
+    if not newer and not security:
+        return None
+    row = {"package": name, "version": installed, "state": "", "to": "", "days": 0, "note": ""}
+    notes = []
+
+    # what holds versions down, rather than which one is newest
+    wheel_needed = has_wheel(releases.get(installed, []), abi, plat)
+    cappers = caps.get(normalize(name), [])
+
+    def blockers(text):
+        return [c for c in cappers if not c[2].contains(text, prereleases=True)]
+
+    def installable(item):
+        return (not wheel_needed or has_wheel(item[3], abi, plat)) and not blockers(item[1])
+
+    if security:
+        row["state"], row["to"] = "security", security["to"]
+        notes.append(security["ids"])
+        if not security["to"]:
+            notes.append("no fix known for all")
+        elif security["clean"] is False:
+            notes.append("not clean yet: has advisories of its own")
+        target = next((n for n in newer if n[1] == security["to"]), None)
+        if target:
+            row["days"] = target[2]
+            if wheel_needed and not has_wheel(target[3], abi, plat):
+                notes.append(f"no {abi} wheel")
+        if security["to"] and blockers(security["to"]):
+            notes.append(cap_text(blockers(security["to"])))
+        if target and installable(target):
+            row["hashes"] = wheel_hashes(target[3], abi, plat)
+        row["note"] = ", ".join(notes)
+        return row
+
+    aged = [n for n in newer if n[2] >= min_days]
+    good = [n for n in aged if installable(n)]
+    newest = newer[-1]
+    if good:
+        best = good[-1]
+        row.update(state="ready", to=best[1], days=best[2], hashes=wheel_hashes(best[3], abi, plat))
+        if best is not aged[-1]:
+            held = aged[-1]
+            notes.append(f"{held[1]} held: " + (cap_text(blockers(held[1])) if blockers(held[1]) else f"no {abi} wheel"))
+        if newest is not best and newest[2] < min_days:
+            notes.append(f"{newest[1]} too new: {newest[2]}d")
+    elif aged:
+        held = aged[-1]
+        row.update(state="held", to=held[1], days=held[2])
+        notes.append(cap_text(blockers(held[1])) if blockers(held[1]) else f"no {abi} wheel")
+    else:
+        row.update(state="too new", to=newest[1], days=newest[2])
+        notes.append(f"{min_days - newest[2]}d to go")
+    row["note"] = ", ".join(notes)
+    return row
+
+
+def cap_text(found):
+    """'capped by msal 1.36.0: cryptography<49', unconditional caps first."""
+    found = sorted(found, key=lambda c: (bool(c[3]), c[0].lower()))
+    by, version, spec, extra = found[0]
+    more = f" (+{len(found) - 1} more)" if len(found) > 1 else ""
+    return f"capped by {by} {version}{f' [{extra}]' if extra else ''}: {spec}{more}"
+
+
+def outdated(pins, min_days=44, abi=None, requires=None, now=None):
+    """Rows of assess() for every pin with something newer, plus the count not found on PyPI.
+
+    `requires` maps (name, version) to its Requires-Dist lines; None fetches
+    them from PyPI, as needed for the pins of a file.
+    """
+    abi = abi or target_abi()
+    plat = platform_tag()
+    now = now or datetime.now(timezone.utc)
+    pins = sorted(set(pins), key=lambda p: p[0].lower())
+    with ThreadPoolExecutor(JOBS) as pool:
+        metas = list(pool.map(lambda p: _get(f"{PYPI}/{p[0]}/json"), pins))
+        if requires is None:
+            infos = pool.map(lambda p: _get(f"{PYPI}/{p[0]}/{p[1]}/json"), pins)
+            requires = {p: ((i or {}).get("info") or {}).get("requires_dist") or [] for p, i in zip(pins, infos)}
+    caps = survey(requires, marker_environment(abi))
+    advisories = audit.audit(pins)
+    fixes = audit.upgrades(advisories)
+    rows, missing = [], 0
+    for (name, version), meta in zip(pins, metas):
+        if meta is None:
+            missing += 1
+            continue
+        security = None
+        if name in fixes:
+            ids = [r["id"] for r in advisories if r["package"] == name]
+            security = dict(fixes[name], ids=", ".join(ids) if len(ids) <= 3 else f"{len(ids)} advisories")
+        row = assess(name, version, meta, min_days, abi, plat, caps, now, security)
+        if row:
+            rows.append(row)
+    rows.sort(key=lambda r: (list(HEADINGS).index(r["state"]), r["package"].lower()))
+    return rows, missing
+
+
+def add_downloads(rows, days=DL_DAYS):
+    """Put [installed, proposed] recent downloads on each row, and split ready on them.
+
+    A ready proposal downloaded less than POPULAR times the installed version
+    becomes 'ready, not yet popular'. When another newer version is the most
+    downloaded, the note says which: that is where everyone went.
+    Only security and ready rows are asked about: elsewhere downloads decide nothing.
+    Returns (packages ClickPy did not answer for, why); those rows stay as they were.
+    """
+    asked = [r for r in rows if r["state"] in ("security", "ready")]
+    counts, missed, why = downloads([(r["package"], r["version"]) for r in asked]
+                                    + [(r["package"], r["to"]) for r in asked], days)
+    for row in asked:
+        key = normalize(row["package"])
+        if key in missed:
+            continue
+        mine = _version(row["version"])
+        have, proposed = counts.get((key, row["version"]), 0), counts.get((key, row["to"]), 0)
+        row["downloads"] = [have, proposed]
+        newer = [(n, v) for (p, v), n in counts.items()
+                 if p == key and _version(v) is not None and mine is not None and _version(v) > mine]
+        if newer:
+            n, v = max(newer, key=lambda nv: (nv[0], _version(nv[1])))
+            if v != row["to"] and n > proposed:
+                said = re.search(rf"(?:^|, ){re.escape(v)} (too new: \d+d|held: [^,]+)", row["note"])
+                if said:   # already named: say its downloads there rather than name it twice
+                    row["note"] = row["note"].replace(said.group(0), f"{said.group(0)}, most used {compact(n)}", 1)
+                else:
+                    row["note"] = ", ".join(filter(None, [f"most used: {v} {compact(n)}", row["note"]]))
+        if row["state"] == "ready":
+            row["state"] = "ready, popular" if proposed >= POPULAR * have and proposed else "ready, not yet popular"
+    rows.sort(key=lambda r: (list(HEADINGS).index(r["state"]), r["package"].lower()))
+    return len(missed), why
+
+
+HEADINGS = {   # in report order
+    "security": "advisories against the installed version, whatever its age",
+    "ready": "newest release that stood {days}+ days and installs here",
+    "ready, popular": "stood {days}+ days, installs here, and others use it",
+    "ready, not yet popular": "stood {days}+ days and installs here, but downloaded"
+                              f" less than {POPULAR:.0%} as much as yours",
+    "held": "newer releases stood {days}+ days, none installs here",
+    "too new": "nothing newer has stood {days} days yet",
+}
+
+
+DL_TITLES = ["current dl/wk", "proposed dl/wk"]   # downloads of each, last week
+
+
+def report(rows, min_days):
+    """The text report: a table, its columns aligned across all groups.
+
+    Each group opens with a blank line, a ruled upper-case heading and the
+    column titles, so it stands out on a console. Plain ASCII: any codepage.
+    """
+    with_dl = any("downloads" in r for r in rows)
+    titles = ["package", "current", "proposed", "age"] + (DL_TITLES if with_dl else []) + ["note"]
+    right = {"age", *DL_TITLES}   # numbers align on the right
+    table = []
+    for row in rows:
+        cells = [row["package"], row["version"], row["to"] or "?", f"{row['days']}d" if row["to"] else ""]
+        if with_dl:
+            cells += list(map(compact, row["downloads"])) if "downloads" in row and row["to"] else ["", ""]
+        table.append(cells + [row["note"]])
+    widths = [max(len(c) for c in column) for column in zip(titles, *table)]
+
+    def line(cells, keep):
+        return "  ".join(cells[i].rjust(widths[i]) if titles[i] in right else cells[i].ljust(widths[i])
+                         for i in keep).rstrip()
+
+    rule = ["-" * w for w in widths[:-1]] + ["-" * len(titles[-1])]
+    lines, state, keep = [], None, None
+    for row, cells in zip(rows, table):
+        if row["state"] != state:
+            state = row["state"]
+            group = [r for r in rows if r["state"] == state]
+            # downloads are only asked for some rows: no empty columns elsewhere
+            shown = with_dl and any("downloads" in r for r in group)
+            keep = [i for i, title in enumerate(titles) if shown or title not in DL_TITLES]
+            if lines:
+                lines.append("")
+            lines += [f"# ==== {state.upper()} ({len(group)}): {HEADINGS[state].format(days=min_days)} ====",
+                      line(titles, keep), line(rule, keep)]
+        lines.append(line(cells, keep))
+    return lines
+
+
+TAKEN = ("security", "ready", "ready, popular")   # 'not yet popular', held and too new wait
+PIN = re.compile(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*===?\s*([^\s;#\\]+)")
+
+
+def propose(rows, lines, verbose=False, title=""):
+    """The requirements `lines` with the proposals taken: (lines, upgrades taken).
+
+    Everything else is kept as written. A pin written with --hash gets the
+    hashes of the files pip may pick here for the new version, so the result
+    still installs with --require-hashes. -v (verbose) says what changed and
+    what waits, in dated comments: the output stays a requirements file.
+    """
+    by_name = {normalize(r["package"]): r for r in rows}
+    entries, entry = [], []
+    for text in lines:   # a pin and its continuation lines are one entry
+        entry.append(text)
+        if not text.rstrip().endswith("\\"):
+            entries.append(entry)
+            entry = []
+    if entry:
+        entries.append(entry)
+    out = [f"# {title}with wppm -o proposals, {datetime.now():%Y-%m-%d %H:%M:%S}"] if verbose else []
+    taken = 0
+    for entry in entries:
+        match = PIN.match(entry[0])
+        row = by_name.get(normalize(match.group(1))) if match else None
+        if not row or match.group(2) != row["version"]:
+            out += entry
+            continue
+        hashed = any("--hash=" in text for text in entry)
+        # taken: proposed, installs here, and with a hash when the file pins hashes
+        if row["state"] in TAKEN and "hashes" in row and (row["hashes"] or not hashed):
+            entry = [entry[0][:match.start(2)] + row["to"] + entry[0][match.end(2):]] + entry[1:]
+            if hashed:   # old hashes out, new ones in, one per line as pip writes them
+                bare = [re.sub(r"\s*--hash=\S+", "", text).rstrip(" \\") for text in entry]
+                new = bare[:1] + [text for text in bare[1:] if text.strip()]
+                new += [f"    --hash=sha256:{h}" for h in row["hashes"]]
+                new = [text + " \\" for text in new[:-1]] + new[-1:]
+            else:
+                new = entry
+            if verbose:
+                out.append(f"# {row['version']} -> {row['to']}: {row['state']}, {row['days']}d"
+                           + (f", {row['note']}" if row["note"] else ""))
+            out += new
+            taken += 1
+        else:
+            if verbose:
+                why = row["note"] if row["state"] not in TAKEN else "no file for this Python on PyPI"
+                out.append(f"# {row['to']} waits: {row['state']}" + (f", {why}" if why else ""))
+            out += entry
+    return out, taken

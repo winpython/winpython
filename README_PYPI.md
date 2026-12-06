@@ -215,6 +215,65 @@ nbconvert 7.17.1 -> 7.17.2  GHSA-pjvx-prjx-h659
 `-v` adds each advisory's summary, `-j` gives JSON. The exit code is 1 when anything is
 found, so it can gate a build. It needs network access.
 
+## Upgrades worth taking
+
+`-o` proposes upgrades, like `pip list -o`, but only ones that would really install, and
+not the release of the day. A version is proposed once it has stood 44 days (`-o 60` for
+60). It must still have a wheel for the target Python, free-threaded included. No other
+package of the set may forbid it. When the newest one is held back, the newest one that
+is not is proposed. Security fixes come first, whatever their age.
+
+```console
+$ wppm -o -t D:\WPy64-31521b1\python
+# ==== SECURITY (2): advisories against the installed version, whatever its age ====
+package    current  proposed  age  note
+---------  -------  --------  ---  ----
+GitPython  3.1.62   3.2.1     53d  7 advisories
+
+# ==== READY (93): newest release that stood 44+ days and installs here ====
+package    current  proposed  age  note
+---------  -------  --------  ---  ----
+numpy      2.5.3    2.5.4     56d  2.5.5 too new: 20d
+
+# ==== HELD (15): newer releases stood 44+ days, none installs here ====
+package    current  proposed  age  note
+---------  -------  --------  ---  ----
+bokeh      3.9.2    3.10.1    54d  capped by panel 1.9.4: <3.10.0,>=3.7.0
+jellyfish  0.8.7    1.3.0     51d  no cp315t wheel
+```
+
+It works on a `pylock.toml` or `requirements.txt` too: `wppm pylock.toml -o`. `-j` gives
+JSON. It reads PyPI and osv.dev, so it needs network access.
+
+`-dl` adds how many times the current and the proposed versions were downloaded last week,
+for security and ready proposals.
+Downloads show where everyone else already is. Ready proposals split in two: popular, and
+not yet popular (downloaded less than half as much as yours). When most users went to yet
+another version, the line says so:
+
+```console
+# ==== READY, NOT YET POPULAR (23): stood 44+ days and installs here, but downloaded less than 50% as much as yours ====
+package     current  proposed  age  current dl/wk  proposed dl/wk  note
+----------  -------  --------  ---  -------------  --------------  ----
+cachetools  7.1.4    7.2.4     47d           3.8M            713k  8.0.5 too new: 4d, most used 15M
+```
+
+The downloads come from [ClickPy](https://clickpy.clickhouse.com), a free service of ClickHouse, a
+third party, which reads PyPI's public download logs. Only package names and versions are
+sent, and only with `-dl`. If it does not answer, the report comes without them. Its data moves once a day, so
+answers are kept for the day in a local file: a second run asks nothing new.
+
+`-rq` takes the proposals. It prints the requirements file again, with the security and
+ready upgrades in it. With `-dl`, "not yet popular" ones wait. Every other line stays as
+written. If the file pins hashes, the new versions get the hashes of the files that install
+here, so it still works with `pip install --require-hashes`. `-v` adds dated comments on
+what changed and what waits:
+
+```console
+$ wppm requir.txt -o -rq > requir_new.txt
+# 469 packages checked for cp315t: 3 security; 102 ready; 15 held; 75 too new; 104 upgrades taken
+```
+
 ## Environments you have not installed anything into
 
 `-t` points `wppm` at *another* Python distribution, and `-ws` at a plain directory of

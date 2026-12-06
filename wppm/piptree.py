@@ -142,6 +142,7 @@ class PipData:
                     "version": package.version,
                     "summary": meta.get("Summary", ""),
                     "requires_dist": self._get_requires(package),
+                    "requires_raw": list(package.requires or []),   # as declared, for packaging.Requirement
                     "reverse_dependencies": [],
                     "description": meta.get("Description", ""),
                     "provides": self._get_provides(package),
