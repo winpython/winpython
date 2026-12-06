@@ -159,7 +159,7 @@ def test_quota_stops_at_once_and_says_until_when(monkeypatch):
     counts, missed, why = outdated.downloads(pairs)
     assert calls == [1]   # no retry, and no further batch
     assert missed == {"a", "b", "c"} and counts == {}
-    assert why == "hourly quota of the shared demo user reached, until 2026-12-06 19:00:00 UTC"
+    assert why == "hourly ClickPy quota for this address reached, until 2026-12-06 19:00:00 UTC"
 
 
 def test_only_ready_rows_are_asked_and_shown(monkeypatch):

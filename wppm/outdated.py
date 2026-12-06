@@ -54,8 +54,8 @@ def normalize(name):
 
 DL_BATCH = 100  # projects per query
 DL_TOP = 5      # most downloaded versions asked per project, besides the current and proposed ones
-# The demo user has an hourly quota of 60000 result rows, shared by everyone.
-# Asking only ready packages, and only these versions, keeps a run near 600.
+# The demo user has an hourly quota per caller IP: 60 queries, 60000 result rows.
+# Asking only ready packages, and only these versions, keeps a run near 600 rows.
 
 
 def _clickpy(query):
@@ -73,7 +73,7 @@ def _clickpy(query):
                 body = ""
             if "QUOTA_EXCEEDED" in body:   # retrying only spends more of it
                 end = re.search(r"Interval will end at ([\d-]+ [\d:]+)", body)
-                return None, "hourly quota of the shared demo user reached" + (f", until {end.group(1)} UTC" if end else "")
+                return None, "hourly ClickPy quota for this address reached" + (f", until {end.group(1)} UTC" if end else "")
             why = f"HTTP {exc.code}"
         except Exception as exc:   # seen: IncompleteRead on too large an answer
             why = type(exc).__name__
