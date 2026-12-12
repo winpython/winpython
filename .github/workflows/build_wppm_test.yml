@@ -16,7 +16,7 @@ on:
 permissions: {}
 
 env:
-  python-version: '3.13'
+  python-version: '3.14'
   WINPYrequirements: './winpython/portable/cycle_2025_04/requir.wppmbuild.txt'
 
 jobs:
@@ -29,11 +29,11 @@ jobs:
         os: [windows-latest]
   
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         name: Install Python
         with:
           python-version: ${{ env.python-version }}
@@ -78,7 +78,7 @@ jobs:
         run: |
           ls -1 wheelhouse
           
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: artifacts-${{ matrix.os }}
           path: ./wheelhouse/*.*
