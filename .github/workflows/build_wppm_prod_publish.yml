@@ -16,7 +16,7 @@ on:
 permissions: {}
 
 env:
-  python-version: '3.13'
+  python-version: '3.14'
   WINPYrequirements: './winpython/portable/cycle_2025_04/requir.wppmbuild.txt'
 
 jobs:
@@ -81,7 +81,7 @@ jobs:
       # This permission is required for pypi's "trusted publisher" feature
       id-token: write
     steps:
-      - uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@v7
         with:
           pattern: artifacts-*
           path: dist
