@@ -416,8 +416,8 @@ def main(test=False):
             pins, requires = outdated.audit.pins_from_file(source), None   # their requirements come from PyPI
         else:
             pip = piptree.PipData(targetpython, args.wheelsource)
-            pins = [(d["name"], d["version"]) for d in pip.distro.values()]
-            requires = {(d["name"], d["version"]): d["requires_raw"] for d in pip.distro.values()}
+            pins = [(k, d["version"]) for k, d in pip.distro.items()]   # normalized names: ast-serialize, not ast_serialize
+            requires = {(k, d["version"]): d["requires_raw"] for k, d in pip.distro.items()}
         abi = outdated.target_abi(targetpython)
         rows, missing = outdated.outdated(pins, args.outdated, abi, requires)
         if args.downloads:

@@ -6,9 +6,12 @@ Needs network access, no key.
 """
 import json
 import re
+import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+from . import utils
 
 try:
     from packaging.version import Version
@@ -27,8 +30,19 @@ def _call(url, payload=None):
         return json.load(response)
 
 
+def _exists(vid):
+    """Whether osv.dev holds a record `vid`: a GHSA alias can be announced before it is published."""
+    try:
+        _call(f"{OSV}/vulns/{vid}")
+        return True
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            return False
+        raise
+
+
 def pins_from_file(path):
-    """(name, version) pairs of a pylock.toml or of the `name==version` lines of a requirements file."""
+    """(normalized name, version) pairs of a pylock.toml or of the `name==version` lines of a requirements file."""
     path = Path(path)
     text = path.read_text(encoding="utf-8")
     if path.suffix == ".toml":
@@ -36,12 +50,12 @@ def pins_from_file(path):
             import tomllib
         except ImportError:
             import tomli as tomllib
-        return [(p["name"], p["version"]) for p in tomllib.loads(text).get("packages", []) if p.get("version")]
+        return [(utils.normalize(p["name"]), p["version"]) for p in tomllib.loads(text).get("packages", []) if p.get("version")]
     pins = []
     for line in text.splitlines():
         match = re.match(r"\s*([A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?\s*===?\s*([^\s;#\\]+)", line)
         if match:
-            pins.append(match.groups())
+            pins.append((utils.normalize(match.group(1)), match.group(2)))
     return pins
 
 
@@ -70,6 +84,7 @@ def audit(pins):
     other): it is reported once. A PYSEC record whose GHSA alias does not match
     the same version is dropped: PYSEC often marks every version affected when
     only a git commit is known as the fix, GHSA carries the curated range.
+    A GHSA alias not yet published on osv.dev does not count (orjson 3.13.0).
     """
     pins = sorted(set(pins), key=lambda p: p[0].lower())
     hits = []
@@ -81,14 +96,18 @@ def audit(pins):
             hits += [(name, version, v["id"]) for v in answer.get("vulns") or []]
     with ThreadPoolExecutor(8) as pool:
         details = dict(zip((h[2] for h in hits), pool.map(lambda h: _call(f"{OSV}/vulns/{h[2]}"), hits)))
+        hit_ids = {h[2] for h in hits}
+        ghsa = sorted({a for vid, v in details.items() if vid.startswith("PYSEC")
+                       for a in v.get("aliases", []) if a.startswith("GHSA") and a not in hit_ids})
+        published = {a for a, ok in zip(ghsa, pool.map(_exists, ghsa)) if ok}
     rows, seen = [], set()
     for name, version, vid in sorted(hits, key=lambda h: (h[0].lower(), not h[2].startswith("GHSA"), h[2])):
         vuln = details[vid]
         aliases = [a for a in vuln.get("aliases", []) if a != vid]
         if (name, vid) in seen:
             continue
-        if vid.startswith("PYSEC") and any(a.startswith("GHSA") for a in aliases):
-            continue   # its GHSA alias was not a hit, or it would be in seen
+        if vid.startswith("PYSEC") and published.intersection(aliases):
+            continue   # its published GHSA alias was not a hit: GHSA carries the curated range
         seen.update((name, a) for a in [vid] + aliases)
         rows.append({"package": name, "version": version, "id": vid, "aliases": aliases,
                      "fixed": _fixed_in(vuln, name, version),
