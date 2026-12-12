@@ -6,7 +6,7 @@ from wppm import audit
 def test_pins_from_requirements(tmp_path):
     req = tmp_path / "requirements.txt"
     req.write_text("# comment\nMako==1.3.12\nnbconvert[webpdf] == 7.17.1 ; python_version>'3'\nnumpy>=2\n", encoding="utf-8")
-    assert audit.pins_from_file(req) == [("Mako", "1.3.12"), ("nbconvert", "7.17.1")]
+    assert audit.pins_from_file(req) == [("mako", "1.3.12"), ("nbconvert", "7.17.1")]
 
 
 def test_pins_from_pylock(tmp_path):
@@ -38,3 +38,15 @@ def test_upgrades_flags_a_fix_with_advisories_of_its_own(monkeypatch):
     assert result == {"a": {"version": "1.0", "to": "1.10", "clean": True},
                       "b": {"version": "2.0", "to": "2.1", "clean": False},
                       "c": {"version": "3.0", "to": "", "clean": None}}
+
+
+def test_pysec_kept_when_its_ghsa_alias_is_not_published(monkeypatch):
+    records = {"PYSEC-1": {"aliases": ["GHSA-unpub"], "summary": "kept"},
+               "PYSEC-2": {"aliases": ["GHSA-pub"], "summary": "dropped"}}
+    def fake_call(url, payload=None):
+        if payload is not None:
+            return {"results": [{"vulns": [{"id": "PYSEC-1"}, {"id": "PYSEC-2"}]}]}
+        return records[url.rsplit("/", 1)[1]]
+    monkeypatch.setattr(audit, "_call", fake_call)
+    monkeypatch.setattr(audit, "_exists", lambda vid: vid == "GHSA-pub")
+    assert [r["id"] for r in audit.audit([("orjson", "3.13.0")])] == ["PYSEC-1"]
