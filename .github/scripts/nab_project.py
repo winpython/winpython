@@ -51,6 +51,7 @@ def main():
         f"requires-python = {json.dumps(py_range)}\n"
         f"dependencies = {toml_list(deps)}\n\n"
         "[tool.nab]\n"
+        'dist-policy = "wheel-only"\n'  # like pip --only-binary=:all:
         f"constraints = {toml_list(cons)}\n"
         + (f"uploaded-prior-to = {json.dumps(cutoff)}\n" if cutoff else "")
         + "\n[tool.nab.matrix]\n"
