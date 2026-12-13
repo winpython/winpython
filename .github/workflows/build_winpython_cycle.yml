@@ -254,14 +254,14 @@ jobs:
       - name: Install Python
         uses: actions/setup-python@v6
         with:
-          python-version: '3.13'
+          python-version: '3.14'
 
       - name: Install pinned dependencies
         # the same hash-pinned set the test suite uses; diff.py wants packaging
         run: python -m pip install --no-deps --require-hashes -r tests/requir.wppmtest.txt
 
       - name: Collect the metadata every leg produced
-        uses: actions/download-artifact@v6
+        uses: actions/download-artifact@v7
         with:
           pattern: publish_*
           merge-multiple: true

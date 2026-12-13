@@ -26,7 +26,7 @@ WinPython build toolchain (historic)
   generate_a_winpython_distropy_meta.bat with a toml file is the toolchain used to build a WinPython distribution from (almost) scratch.
 
 WinPython build toolchain via Github action (news of 2026-01-01)
-  fork the project and run github action like `github_workflows_build-YYYY_NN.yml` for WinPython YYYY-NN relase
+  fork the project and run github action `build_winpython_cycle.yml`, with `cycles/YYYY_NN.toml` describing WinPython YYYY-NN release
   you can modify the list of wheels with hash to your preference
 
 
