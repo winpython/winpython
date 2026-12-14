@@ -29,8 +29,8 @@ on:
         description: Python for the two pip legs
         default: '3.15'
       patched_pip:
-        description: pinned archive of the nab-patched pip
-        default: https://github.com/notatallshaw/pip/archive/37028c90a774d743a0e9c825b5732161fef15b74.zip
+        description: archive of the nab-patched pip (PR head follows new commits)
+        default: https://github.com/notatallshaw/pip/archive/refs/pull/141/head.zip
 
 permissions: {}
 
@@ -106,6 +106,7 @@ jobs:
         run: |
           python -m venv venv
           if [ "$LEG" = "nab-patched" ]; then
+            echo "PR 141 head now: $(git ls-remote https://github.com/notatallshaw/pip refs/pull/141/head)"
             venv/Scripts/python -m pip install --force-reinstall "pip @ $PATCHED_PIP"
           else
             venv/Scripts/python -m pip install --upgrade pip
