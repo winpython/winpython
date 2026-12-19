@@ -161,22 +161,22 @@ jobs:
       - name: Upgrade pip and patch launchers
         shell: pwsh
         run: |
-          & "$env:build_location\python\python.exe" -m pip install --upgrade --force-reinstall pip --no-warn-script-location
+          & "$env:build_location\python\python.exe" -P -m pip install --upgrade --force-reinstall pip --uploaded-prior-to P7D --no-warn-script-location
           & "$env:build_location\python\python.exe" -c "from wppm import wppm;dist=wppm.Distribution();dist.patch_standard_packages('pip', to_movable=True)"
 
       - name: Download all requirements
         shell: pwsh
         run: |
           $py = "$env:build_location\python\python.exe"
-          & $py -m pip download --dest $env:dotwheelhouse --no-deps --require-hashes -r $env:WINPYLOCKFILE
+          & $py -P -m pip download --dest $env:dotwheelhouse --no-deps --require-hashes -r $env:WINPYLOCKFILE
           if ($env:WINPYLOCKFILEwhl -ne '') {
-              & $py -m pip download --dest $env:destwheelhouse --no-deps --require-hashes -r $env:WINPYLOCKFILEwhl
+              & $py -P -m pip download --dest $env:destwheelhouse --no-deps --require-hashes -r $env:WINPYLOCKFILEwhl
           }
 
       - name: Install lockfile
         shell: pwsh
         run: |
-          & "$env:build_location\python\python.exe" -m pip install --no-deps --require-hashes -r $env:WINPYLOCKFILE --no-warn-script-location
+          & "$env:build_location\python\python.exe" -P -m pip install --no-deps --require-hashes -r $env:WINPYLOCKFILE --no-warn-script-location
 
       - name: Generate Assets and Hashes
         uses: ./.github/actions/publish-winpython
@@ -258,7 +258,7 @@ jobs:
 
       - name: Install pinned dependencies
         # the same hash-pinned set the test suite uses; diff.py wants packaging
-        run: python -m pip install --no-deps --require-hashes -r tests/requir.wppmtest.txt
+        run: python -P -m pip install --no-deps --require-hashes -r tests/requir.wppmtest.txt
 
       - name: Collect the metadata every leg produced
         uses: actions/download-artifact@v7

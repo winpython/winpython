@@ -160,10 +160,10 @@ The following packages are included in {d["name"]}-{d["architecture_bits"]}bit v
         my_actions = actions or []
         executing = str(Path(self.target).parent / "scripts" / "env.bat")
         if Path(executing).is_file():
-            complement = [r"&&", "cd", "/D", self.target, r"&&", utils.get_python_executable(self.target), "-m", "pip"]
+            complement = [r"&&", "cd", "/D", self.target, r"&&", utils.get_python_executable(self.target), "-P", "-m", "pip"]
         else:
             executing = utils.get_python_executable(self.target)
-            complement = ["-m", "pip"]
+            complement = ["-P", "-m", "pip"]
         try:
             fname = utils.do_script(this_script=None, python_exe=executing, verbose=self.verbose, install_options=complement + my_actions + my_list)
         except RuntimeError as e:
@@ -258,7 +258,7 @@ if "%WINPYDIR%"=="" call "%~dp0..\..\scripts\env.bat"
         if package.name != "pip":
             # trick to get true target (if not current)
             this_exec = utils.get_python_executable(self.target)
-            subprocess.call([this_exec, "-m", "pip", "uninstall", package.name, "-y"], cwd=self.target)
+            subprocess.call([this_exec, "-P", "-m", "pip", "uninstall", package.name, "-y"], cwd=self.target)
         self._print_done()
 
     def install_bdist_direct(self, package, install_options=None):

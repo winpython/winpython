@@ -46,7 +46,7 @@ def run_command(cmd, shell=False, check=True):
 def pip_install(python_exe: Path, req_file: str, constraints: str, find_links: str, label: str, options:[]):
     if req_file and Path(req_file).exists():
         cmd = [
-            str(python_exe), "-m", "pip", "install",
+            str(python_exe), "-P", "-m", "pip", "install",
             "-r", req_file, "-c", constraints,
             # No --pre. pip accepts a prerelease when the specifier itself names
             # one, so a prerelease reaches a build because the constraints ask
@@ -123,14 +123,14 @@ def check_env_bat(winpydirbase: Path):
 
 def generate_lockfiles(target_python: Path, winpydirbase: Path, constraints: str, find_links: str, file_postfix: str):
     pip_req = winpydirbase.parent / "requirement_temp.txt"
-    with subprocess.Popen([str(target_python), "-m", "pip", "freeze"], stdout=subprocess.PIPE) as proc:
+    with subprocess.Popen([str(target_python), "-P", "-m", "pip", "freeze"], stdout=subprocess.PIPE) as proc:
         packages = [l for l in proc.stdout if b"winpython" not in l]
     pip_req.write_bytes(b"".join(packages))
     # Lock to web and local (scaffolding)
     for kind in ("", "local"):
         out = winpydirbase.parent / f"pylock.{file_postfix}{kind}.toml"
         outreq = winpydirbase.parent / f"requir.{file_postfix}{kind}.txt"
-        cmd = [str(target_python), "-m", "pip", "lock", "--no-deps", "-c", constraints]
+        cmd = [str(target_python), "-P", "-m", "pip", "lock", "--no-deps", "-c", constraints]
         if kind == "local":
             cmd += ["--find-links", find_links]
         cmd += ["-r", str(pip_req), "-o", str(out)]
@@ -178,7 +178,7 @@ def process_wheelhouse_requirements(target_python: Path, winpydirbase: Path,args
         # Generate pylock from wheelhousereq
         cmd = [
             # no --pre here either: same rule as pip_install()
-            str(target_python), "-m", "pip", "lock", "--no-index", "--trusted-host=None",
+            str(target_python), "-P", "-m", "pip", "lock", "--no-index", "--trusted-host=None",
             "--find-links", args.find_links, "-c", args.constraints, "-r", str(wheelhousereq),
             "-o", str(out)
         ]
@@ -195,7 +195,7 @@ def process_wheelhouse_requirements(target_python: Path, winpydirbase: Path,args
         outreqw = winpydirbase.parent / f"requir.{file_postfix}_wheels{kind}.txt"
         # Generate web pylock from local frozen hashes
         web_lock_cmd = [
-            str(target_python), "-m", "pip", "lock", "--no-deps", "--require-hashes",
+            str(target_python), "-P", "-m", "pip", "lock", "--no-deps", "--require-hashes",
             "-r", str(outreq), "-o", str(outw)
         ]
         run_command(web_lock_cmd)

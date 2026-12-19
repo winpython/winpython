@@ -64,10 +64,10 @@ runs:
         gc $destfile_md
 
         # Pylock and Requirements
-        & $pythonExe -m pip freeze | Out-File -FilePath dotpython\freeze.txt
+        & $pythonExe -P -m pip freeze | Out-File -FilePath dotpython\freeze.txt
         $verClean = "${{ inputs.winpy_ver }}" -replace '\.', '_'
         $destfile_pylock = "publish_output\pylock.${{ inputs.winpy_arch }}-$verClean.toml"
-        & $pythonExe -m pip lock --no-deps --find-links="${{ inputs.dotwheelhouse }}" -r dotpython\freeze.txt -o $destfile_pylock
+        & $pythonExe -P -m pip lock --no-deps --find-links="${{ inputs.dotwheelhouse }}" -r dotpython\freeze.txt -o $destfile_pylock
 
         $outreq = "publish_output\requir.${{ inputs.winpy_arch }}-$verClean.txt"
         & $pythonExe -X utf8 -c "from wppm import wheelhouse as wh; wh.pylock_to_req(r'$destfile_pylock', r'$outreq')"
@@ -75,7 +75,7 @@ runs:
         # Handle Optional Wheelhouse
         if ("${{ inputs.winpy_requirements_whl }}" -ne "") {
             $destfile_pylockwheel = "publish_output\pylock.${{ inputs.winpy_arch }}-${verClean}_wheels.toml"
-            & $pythonExe -m pip lock --no-deps --require-hashes -r "${{ inputs.winpy_requirements_whl }}" -o $destfile_pylockwheel
+            & $pythonExe -P -m pip lock --no-deps --require-hashes -r "${{ inputs.winpy_requirements_whl }}" -o $destfile_pylockwheel
 
             $outreqwheel = "publish_output\requir.${{ inputs.winpy_arch }}-${verClean}_wheels.txt"
             & $pythonExe -X utf8 -c "from wppm import wheelhouse as wh; wh.pylock_to_req(r'$destfile_pylockwheel', r'$outreqwheel')"

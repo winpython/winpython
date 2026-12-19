@@ -290,7 +290,7 @@ def direct_pip_install(fname, python_exe=None, verbose=False, install_options=No
     """Direct install via python -m pip !"""
     python_exe = python_exe or sys.executable
     myroot = Path(python_exe).parent
-    cmd = [python_exe, "-m", "pip", "install"] + (install_options or []) + [fname]
+    cmd = [python_exe, "-P", "-m", "pip", "install"] + (install_options or []) + [fname]
     if not verbose:
         process = subprocess.Popen(cmd, cwd=myroot, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         stdout, stderr = process.communicate()

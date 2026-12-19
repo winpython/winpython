@@ -99,11 +99,11 @@ def get_wheels(requirements: Path, wheeldrain: Path, wheelorigin: Optional[Path]
     added = []
     if wheelorigin:
         added = ['--no-index', '--trusted-host=None', f'--find-links={wheelorigin}']
-    pre_checks = [sys.executable, "-m", "pip", "install", "--dry-run", "--no-deps", "--require-hashes", "-r", str(requirements)] + added
-    instruction = [sys.executable, "-m", "pip", "download", "--no-deps", "--require-hashes", "-r", str(requirements), "--dest", str(wheeldrain)] + added
+    pre_checks = [sys.executable, "-P", "-m", "pip", "install", "--dry-run", "--no-deps", "--require-hashes", "-r", str(requirements)] + added
+    instruction = [sys.executable, "-P", "-m", "pip", "download", "--no-deps", "--require-hashes", "-r", str(requirements), "--dest", str(wheeldrain)] + added
     if wheeldrain:
         added = ['--no-index', '--trusted-host=None', f'--find-links={wheeldrain}']
-    post_install_cmd = [sys.executable, "-m", "pip", "install", "--no-deps", "--require-hashes", "-r", str(requirements)] + added
+    post_install_cmd = [sys.executable, "-P", "-m", "pip", "install", "--no-deps", "--require-hashes", "-r", str(requirements)] + added
 
     # Run pip dry-run, only  if a move of wheels
     if  wheelorigin and wheelorigin != wheeldrain:
