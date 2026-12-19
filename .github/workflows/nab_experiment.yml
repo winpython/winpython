@@ -1,0 +1,134 @@
+name: nab experiment
+# Manual probe, never part of a build. It compares three resolvers on the same
+# inputs and keeps the results as artifacts:
+#   nab           one universal pylock for Windows x64, several Pythons
+#   pip stock     the current resolver (expected: ResolutionTooDeep)
+#   pip + nab     notatallshaw's pip PR with nab as resolver
+# Wheels only: nothing is built from an sdist, so no package code runs.
+# No secrets, no write token; runners are thrown away after the run.
+
+on:
+  workflow_dispatch:
+    inputs:
+      requirements:
+        description: requirements file (names, unpinned)
+        default: experiments/nab/requirements_slim315.txt
+      constraints:
+        description: constraints file
+        default: experiments/nab/constraints_slimb2.txt
+      cutoff:
+        description: upload cutoff, P<n>D or ISO 8601 with timezone (empty = none)
+        default: P7D
+      python_range:
+        description: nab target Pythons
+        default: '>=3.15,<3.16'
+      free_threaded:
+        description: nab ABI builds, 'false', 'true' or 'false true'
+        default: 'false'
+      pip_python:
+        description: Python for the two pip legs
+        default: '3.15'
+      patched_pip:
+        description: archive of the nab-patched pip (PR head follows new commits)
+        default: https://github.com/notatallshaw/pip/archive/refs/pull/141/head.zip
+
+permissions: {}
+
+# Inputs reach the shell only through env, never pasted into a script.
+env:
+  PYTHONIOENCODING: utf-8
+  NAB_VERSION: '0.0.33'
+  REQS: ${{ inputs.requirements }}
+  CONS: ${{ inputs.constraints }}
+  CUTOFF: ${{ inputs.cutoff }}
+  PY_RANGE: ${{ inputs.python_range }}
+  FREE_THREADED: ${{ inputs.free_threaded }}
+  PATCHED_PIP: ${{ inputs.patched_pip }}
+
+jobs:
+  nab:
+    name: nab universal lock
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.14'
+
+      - name: Install nab
+        run: python -m pip install "nab==$NAB_VERSION" packaging
+
+      - name: Write the throwaway project
+        run: |
+          mkdir -p out
+          python .github/scripts/nab_project.py "$REQS" "$CONS" out/pyproject.toml "$PY_RANGE" "$FREE_THREADED" "$CUTOFF"
+
+      - name: nab lock
+        working-directory: out
+        run: |
+          start=$(date +%s); rc=0
+          nab lock -v --no-progress pyproject.toml 2>&1 | tee nab.log || rc=$?
+          echo "exit: $rc, seconds: $(( $(date +%s) - start ))" | tee -a nab.log
+          exit $rc
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: nab
+          path: out/
+          retention-days: 14
+
+  pip:
+    name: pip ${{ matrix.leg }}
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      LEG: ${{ matrix.leg }}
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [stock, nab-patched]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ inputs.pip_python }}
+
+      - name: Install pip
+        shell: bash
+        run: |
+          python -m venv venv
+          if [ "$LEG" = "nab-patched" ]; then
+            echo "PR 141 head now: $(git ls-remote https://github.com/notatallshaw/pip refs/pull/141/head)"
+            venv/Scripts/python -m pip install --force-reinstall "pip @ $PATCHED_PIP"
+          else
+            venv/Scripts/python -m pip install --upgrade pip
+          fi
+          venv/Scripts/python -m pip --version
+
+      - name: Resolve (dry run, wheels only)
+        shell: bash
+        run: |
+          mkdir -p out
+          cutoff=()
+          if [ -n "$CUTOFF" ]; then cutoff=(--uploaded-prior-to "$CUTOFF"); fi
+          start=$(date +%s); rc=0
+          venv/Scripts/python -m pip install --dry-run --ignore-installed --only-binary=:all: \
+            -r "$REQS" -c "$CONS" "${cutoff[@]}" \
+            --report out/report.json 2>&1 | tee out/pip.log || rc=$?
+          echo "exit: $rc, seconds: $(( $(date +%s) - start ))" | tee -a out/pip.log
+          exit $rc
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: pip-${{ matrix.leg }}
+          path: out/
+          retention-days: 14

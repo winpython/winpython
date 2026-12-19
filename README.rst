@@ -40,7 +40,7 @@ Dependencies
 
 * Python3 >= 3.11 to run the build toolchain
 
-* Python3 >= 3.10 to run wppm
+* Python3 >= 3.11 to run wppm
 
 
 Requirements
