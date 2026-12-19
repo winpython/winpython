@@ -5,10 +5,11 @@ name: build_wppm_prod_publish
 # - be compatible with cibuilds later
 # - copy the methods the most widly used
 #
-# using a predefined hashed wheel environnment: pylock.wppmbuild.toml
-# pip freeze>test.txt  
-# python -m pip lock --no-deps --find-links=C:\WinP\packages.srcreq -r test.txt -o pylock.wppmbuild.toml
-# python -X utf8 -c "from wppm import wheelhouse as wh; wh.pylock_to_req('pylock.wppmbuild.toml', r'requir.wppmbuild.txt')"
+# Build tools are hash-pinned, and kept to the minimum: flit-core only.
+# To refresh (pick a flit-core release at least 7 days old):
+#   python -m pip lock --uploaded-prior-to P7D flit-core -o pylock.wppmbuild.toml
+#   python -X utf8 -c "from wppm import wheelhouse as wh; wh.pylock_to_req('pylock.wppmbuild.toml', r'requir.wppmbuild.txt')"
+# then put requir.wppmbuild.txt in the current cycle folder; the pylock is not kept.
 # 
 on:
   workflow_dispatch:
@@ -17,7 +18,7 @@ permissions: {}
 
 env:
   python-version: '3.14'
-  WINPYrequirements: './winpython/portable/cycle_2025_04/requir.wppmbuild.txt'
+  WINPYrequirements: './winpython/portable/cycle_2026_05/requir.wppmbuild.txt'
 
 jobs:
   build_wheels:
@@ -43,10 +44,10 @@ jobs:
         run:  |
           python -P -m pip install --no-deps --require-hashes -r ${{ env.WINPYrequirements }}
 
-      - name: Build sdist
+      - name: Build wheel
         shell: bash
         run:  |
-          python -m flit build  && ls -l dist 
+          python -P -m flit_core.wheel && ls -l dist
 
       - name: prepare result
         shell: bash
