@@ -9,6 +9,8 @@ what is actually there.
 pip install wppm
 ```
 
+`wppm` needs Python 3.11 or newer.
+
 ## Global navigation commands
 
 **What packages are there?** package version and summary
@@ -295,6 +297,9 @@ wheelhouse — as Markdown or JSON (`-md`, a lightweight SBOM), and does portabi
 housekeeping: on any Windows Python, `--movable` / `--fix` rewrite the `Scripts\`
 launchers and shebangs between relative and absolute paths, so a directory can be moved
 (or pinned back down) without breaking its entry points.
+
+When `wppm` runs `pip`, it runs `python -P -m pip`. A stray `pip.py`, or any other
+module, in the current folder then cannot take over the install.
 
 `--register` / `--unregister` associate file extensions, icons, context menu and start
 menu entries with the target Python. Each distribution gets its own start menu folder,

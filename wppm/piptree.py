@@ -206,6 +206,9 @@ class PipData:
                         if 'extra == ' in req["req_marker"]:
                             remove_list = {ord("'"): None, ord('"'): None}
                             self.distro[target_key]["provided"][req["req_marker"].split('extra == ')[1].translate(remove_list)] = None
+                    # also the extras of the target that someone asks for: narwhals asking 'dask[array]' gives dask 'array'
+                    for wanted in req["req_extra"].split(","):
+                        self.distro[target_key]["provided"][wanted.strip()] = None
                     self.distro[target_key]["reverse_dependencies"].append(rev_dep)
 
     def _marker_true(self, marker: str, extra: str) -> bool:
@@ -461,7 +464,7 @@ class PipData:
         results = []
         for p in sorted(ppp):
             if extra == ".":
-                extras = set(self.distro[p]["provided"]).union(set(self.distro[p]["provides"]))
+                extras = set(self.distro[p]["provided"])  # extra names that occur upward, not our unasked ones
                 for e in sorted(extras):
                     a = self._get_dependency_tree(p, e, version_req, depth, verbose=verbose, upward=True, ppend=ppend)
                     results += a if a and (a[0]["depends"] or ppend=="") else []

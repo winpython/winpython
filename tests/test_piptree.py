@@ -97,6 +97,47 @@ class TestUp:
         assert "app==" not in out
 
 
+class TestUpExtras:
+    """-r pkg[toto] means both: dependants asking pkg[toto], and dependants'
+    own [toto] extra needing pkg. [.] groups by the extra names that occur."""
+
+    @pytest.fixture
+    def pip(self, tmp_path):
+        root = tmp_path / "ext"
+        site = root / "Lib" / "site-packages"
+        site.mkdir(parents=True)
+        write_dist(site, "sqlparse", "0.5.0", extras=["dev", "doc"],
+                   requires=['pytest; extra == "dev"', 'sphinx; extra == "doc"'])
+        write_dist(site, "narwhals", "2.0", extras=["sql", "dask"],
+                   requires=['sqlparse; extra == "sql"', 'dask[array]>=1; extra == "dask"'])
+        write_dist(site, "dask", "2025.1", extras=["array", "complete"],
+                   requires=['numpy; extra == "array"', 'dask[array]; extra == "complete"'])
+        write_dist(site, "numpy", "2.0")
+        write_dist(site, "user", "1.0", requires=["dask"])
+        return piptree.PipData(str(root))
+
+    def test_plain_lists_only_unconditional_dependants(self, pip):
+        out = pip.up("dask", "", 2)
+        assert "user==1.0" in out
+        assert "narwhals" not in out
+
+    def test_unasked_extras_are_not_listed(self, pip):
+        out = pip.up("sqlparse", ".", 2)
+        assert "sqlparse[dev]" not in out
+        assert "sqlparse[doc]" not in out
+
+    def test_groups_by_the_dependant_extra_name(self, pip):
+        """narwhals[sql] needs plain sqlparse: grouped as sqlparse[sql]."""
+        assert "narwhals[sql]==2.0" in pip.up("sqlparse", "sql", 2)
+        assert "narwhals[sql]==2.0" in pip.up("sqlparse", ".", 2)
+
+    def test_asked_extra_is_listed_with_who_asks(self, pip):
+        out = pip.up("dask", ".", 2)
+        assert "dask[array]==2025.1" in out
+        assert "dask[complete]==2025.1" in out
+        assert "narwhals[dask]==2.0" in out
+
+
 class TestMarkerEnvironment:
     """Characterisation tests: markers are evaluated against the RUNNING
     interpreter, not the -t target. That is a known limitation -- see
