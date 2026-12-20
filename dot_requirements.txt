@@ -1,9 +1,5 @@
 # the essential
 sqlite_bro
-setuptools
-wheel
-build
-##msvc_runtime
 # end of requirements.txt
 
 

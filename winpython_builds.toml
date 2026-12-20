@@ -60,27 +60,28 @@ wheelhousereq = "requirements_whl.txt"
 
 # ---- pythons: what gets built -----------------------------------------------
 
-[pythons."313"]
-python_target_release = "31318"
-release = "0"
-my_release_level = ""
-builds = ["dot", "slim"]
+#[pythons."313"]
+#python_target_release = "31318"
+#release = "1"
+#my_release_level = ""
+##builds = ["dot", "slim"]
+#builds = [""]
 
 # A Python that names a requirements file its own way says so here:
 
-[pythons."313".overrides.slim]
+#[pythons."313".overrides.slim]
 # requirements = "requirements64_slim.txt"
-bytecode = "none"
+#bytecode = "none"
 
-[pythons."313".overrides.slimf]
-bytecode = "none"
+#[pythons."313".overrides.slimf]
+#bytecode = "none"
 
 
 [pythons."314"]
-python_target_release = "31410"
+python_target_release = "31411"
 release = "0"
 my_release_level = ""
-builds = ["dot", "dotf", "slim", "slimf"]
+builds = ["dot", "dotf", "slim"]
 
 
 [pythons."314".overrides.slimf]
@@ -95,7 +96,7 @@ only_binary = false
 # create_installer = ".7z-mx7"
 
 [pythons."315"]
-python_target_release = "3152"
+python_target_release = "3153"
 release = "0"
 my_release_level = ""
 builds = ["dot", "dotf", "slim", "slimf"]

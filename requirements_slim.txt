@@ -84,6 +84,7 @@ python-barcode
 pyusb
 pyvisa
 pywavelets
+
 qrcode
 quantecon
 quart
@@ -98,10 +99,12 @@ skrub
 sounddevice
 soundfile
 sphinx_rtd_theme
+
 spyder
 sqlite_bro
+
 squarify
-streamlit-bokeh
+#streamlit-bokeh not popular
 termcolor
 thefuzz
 trio
@@ -116,10 +119,10 @@ wordcloud
 xlsxwriter
 yt_dlp
 
-
 jupyter-server-terminals
 pyqtgraph
 pylint
+streamlit
 
 
 # ---- already pulled in by an entry above ----
