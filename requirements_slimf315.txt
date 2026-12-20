@@ -1,0 +1,395 @@
+# requirements_slimf315.txt, sorted, 2026-12-20 19:32:51
+# 334 entries -> 174 kept, 160 already pulled in
+# 14 repeated, collapsed: flake8, optree, ormsgpack, pandocfilters, partd, pathable, patsy, pep8, pylint, pysocks, scikit-image==0.27.0rc1, statsmodels, and 2 more
+
+absl-py
+adbc-driver-manager
+agent-client-protocol
+aiofile
+aiohttp
+aiosqlite
+anthropic
+anywidget
+argcomplete
+array-api-compat
+asyncssh
+authlib
+autopep8
+azure-cosmos
+azure-identity
+baresql
+bcrypt
+build
+cachetools
+chardet
+cookiecutter
+cyclopts
+cython
+cytoolz
+dask
+datasette-graphql
+deap
+exceptiongroup
+faker
+fasta2a
+fastapi
+fastmcp-slim
+filelock
+flake8
+flatbuffers
+flit
+folium
+foundry-local-sdk
+fuzzywuzzy
+geopy
+gitpython
+google-genai
+groq
+hatchling
+highspy
+html5lib
+httptools
+httpx-sse
+hvplot
+hypothesis
+imbalanced-learn
+intervaltree
+ipycanvas
+ipyleaflet
+ipympl
+ipython-sql
+jellyfish
+jsonpatch
+jsonref
+jsonschema-path
+julia
+jupyter
+jupyter-bokeh
+jupyterlab-ai-commands
+jupyterlab-commands-toolkit
+llvmlite
+lmfit
+lxml
+markdownify
+maturin
+mercantile
+missingno
+ml-dtypes
+mlxtend
+mpld3
+mssql-python-odbc
+multipledispatch
+mypy
+mysql-connector-python
+namex
+nest-asyncio
+nltk
+numpydoc
+openai
+openapi-pydantic
+openpyxl
+opentelemetry-semantic-conventions
+optree
+optuna
+ormsgpack
+papermill
+pep8
+pexpect
+pg8000
+pickleshare
+pipdeptree
+plotly
+plotnine
+prince
+ptpython
+py-key-value-aio
+pybind11
+pyct
+pydantic-ai-slim
+pydocstyle
+pylint
+pylint-venv
+pyls-spyder
+pympler
+pyodbc
+pyomo
+pypandoc
+pypdf
+pyperclip
+pyqtgraph
+pyserial
+pysocks
+pytest
+python-barcode
+python-lsp-black
+python-lsp-ruff
+pyuca
+pyusb
+pyvisa
+pywavelets
+qdarkstyle
+qrcode
+qstylizer
+qtawesome
+quart
+redis
+reportlab
+requests-ntlm
+rope
+rsa
+rtree
+rx
+scikit-image==0.27.0rc1
+scs
+shapely
+simplejson
+simpy
+skrub
+sounddevice
+soundfile
+sparsediffpy
+sphinx-rtd-theme
+sqlite_bro
+squarify
+sse-starlette
+streamlit
+superqt
+termcolor
+textdistance
+thefuzz
+three-merge
+tiktoken
+toml
+trio
+twine
+typer
+types-requests
+tzlocal
+uncalled-for
+uuid-utils
+vega-datasets
+waitress
+whatthepatch
+wheel
+xarray
+xlsxwriter
+xxhash
+yapf
+yt-dlp
+
+# ---- already pulled in by an entry above ----
+#aiofiles  # <- datasette, datasette-graphql, Quart
+#aiohappyeyeballs  # <- aiohttp
+#aiosignal  # <- aiohttp
+#alabaster  # <- numpydoc, sphinx_rtd_theme, sphinxcontrib-jquery
+#alembic  # <- optuna
+#altair  # <- prince, streamlit
+#annotated-types  # <- agent-client-protocol, anthropic, fasta2a, fastapi, fastmcp-slim, ...
+#appdirs  # <- ptpython
+#argon2-cffi  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, jupyterlab_diff
+#asgi-csrf  # <- datasette, datasette-graphql
+#asgiref  # <- datasette, datasette-graphql
+#asteval  # <- lmfit
+#async-lru  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_diff
+#azure-core  # <- azure-cosmos, azure-identity
+#babel  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_diff, numpydoc, ...
+#beartype  # <- py-key-value-aio
+#beautifulsoup4  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, jupyterlab_diff, ...
+#binaryornot  # <- cookiecutter
+#black  # <- pyls-spyder, python-lsp-black, python-lsp-ruff
+#bleach  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, jupyterlab_diff, ...
+#blinker  # <- Quart
+#caio  # <- aiofile
+#cattrs  # <- lsprotocol, python-lsp-ruff
+#charset-normalizer  # <- azure-core, azure-cosmos, azure-identity, cookiecutter, flit, ...
+#cloudpickle  # <- dask, imbalanced-learn, joblib, mlxtend, nltk, ...
+#colorcet  # <- hvplot
+#colorlog  # <- optuna
+#cryptography  # <- asyncssh, Authlib, azure-identity, google-genai, pyspnego, ...
+#cycler  # <- ipympl, matplotlib, missingno, mlxtend, mpld3, ...
+#datasette  # <- datasette-graphql
+#debugpy  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_diff
+#distro  # <- google-genai, groq
+#dnspython  # <- email-validator, fastmcp-slim
+#docstring-parser  # <- anthropic, cyclopts
+#docstring-to-markdown  # <- pyls-spyder, python-lsp-black, python-lsp-ruff
+#email-validator  # <- fastmcp-slim
+#entrypoints  # <- papermill
+#et-xmlfile  # <- openpyxl
+#executing  # <- anywidget, ipycanvas, ipyleaflet, ipympl, ipython-sql, ...
+#fastjsonschema  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, jupyterlab_diff, ...
+#flexcache  # <- datasette, datasette-graphql
+#flexparser  # <- datasette, datasette-graphql
+#fqdn  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, jupyterlab_diff
+#fsspec  # <- dask
+#graphene  # <- datasette-graphql
+#httpx  # <- datasette, datasette-graphql, foundry-local-sdk, google-genai, groq, ...
+#httpx2  # <- anthropic, openai, pydantic-ai-slim
+#hupper  # <- datasette, datasette-graphql
+#hypercorn  # <- Quart
+#id  # <- twine
+#imageio  # <- scikit-image
+#imagesize  # <- numpydoc, sphinx_rtd_theme, sphinxcontrib-jquery
+#inflection  # <- qstylizer
+#iniconfig  # <- pytest
+#ipython-genutils  # <- ipython-sql
+#isoduration  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, jupyterlab_diff
+#isort  # <- pylint
+#janus  # <- datasette, datasette-graphql
+#jaraco-classes  # <- keyring, twine
+#jaraco-context  # <- keyring, twine
+#jaraco-functools  # <- keyring, twine
+#jiter  # <- anthropic, openai
+#joblib  # <- imbalanced-learn, mlxtend, nltk, prince, scikit-learn, ...
+#json5  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_diff
+#jsonschema  # <- altair, jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, ...
+#jupyter-builder  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_diff
+#jupyter-server-terminals  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, jupyterlab_diff
+#jupyterlab-cell-input-footer  # <- jupyterlab_ai_commands, jupyterlab_diff
+#jupyterlab-diff  # <- jupyterlab_ai_commands
+#jupyterlab-pygments  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, jupyterlab_diff, ...
+#keyring  # <- twine
+#lark  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, jupyterlab_diff, ...
+#lazy-loader  # <- scikit-image
+#linkify-it-py  # <- hvplot, panel
+#logfire-api  # <- pydantic-ai-slim
+#lsprotocol  # <- python-lsp-ruff
+#markdown  # <- hvplot, panel
+#matplotlib  # <- ipympl, missingno, mlxtend, mpld3, plotnine, ...
+#mdit-py-plugins  # <- hvplot, panel
+#mergedeep  # <- datasette, datasette-graphql
+#mistune  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, jupyterlab_diff, ...
+#nbclient  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, jupyterlab_diff, ...
+#nbconvert  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, jupyterlab_diff
+#nbformat  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, jupyterlab_diff, ...
+#networkx  # <- scikit-image
+#outcome  # <- trio
+#pandocfilters  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, jupyterlab_diff, ...
+#panel  # <- hvplot
+#partd  # <- dask
+#pathable  # <- jsonschema-path
+#patsy  # <- plotnine, statsmodels
+#pillow  # <- hvplot, ImageIO, ipycanvas, ipympl, jupyter_bokeh, ...
+#pluggy  # <- datasette, datasette-graphql, hatchling, pyls-spyder, pytest, ...
+#priority  # <- Hypercorn, Quart
+#prometheus-client  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, jupyterlab_diff
+#prompt-toolkit  # <- anywidget, ipycanvas, ipyleaflet, ipympl, ipython-sql, ...
+#protobuf  # <- streamlit
+#psygnal  # <- anywidget
+#pyasn1-modules  # <- google-genai
+#pydantic  # <- agent-client-protocol, anthropic, fasta2a, fastapi, fastmcp-slim, ...
+#pydot  # <- skrub
+#pyjwt  # <- azure-identity
+#pyparsing  # <- ipympl, matplotlib, missingno, mlxtend, mpld3, ...
+#pyspnego  # <- requests_ntlm
+#python-dotenv  # <- fastmcp-slim
+#python-json-logger  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, jupyterlab_diff
+#python-multipart  # <- asgi-csrf, datasette, datasette-graphql, streamlit
+#python-slugify  # <- cookiecutter
+#pytokens  # <- black, pyls-spyder, python-lsp-black, python-lsp-ruff
+#pytoolconfig  # <- rope
+#pyviz-comms  # <- hvplot, panel
+#pyzmq  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, jupyterlab_diff, ...
+#qtpy  # <- QDarkStyle, QtAwesome, superqt
+#rapidfuzz  # <- thefuzz
+#readme-renderer  # <- twine
+#referencing  # <- altair, jsonschema, jsonschema-path, jupyter, jupyterlab_ai_commands, ...
+#regex  # <- nltk, tiktoken
+#requests-toolbelt  # <- twine
+#rfc3339-validator  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, jupyterlab_diff
+#rfc3986  # <- twine
+#rfc3986-validator  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, jupyterlab_diff
+#rfc3987-syntax  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, jupyterlab_diff
+#roman-numerals  # <- numpydoc, sphinx_rtd_theme, sphinxcontrib-jquery
+#rpds-py  # <- altair, jsonschema, jsonschema-path, jupyter, jupyterlab_ai_commands, ...
+#ruff  # <- python-lsp-ruff
+#scikit-learn  # <- imbalanced-learn, mlxtend, prince, skrub
+#scipy  # <- imbalanced-learn, lmfit, missingno, mlxtend, plotnine, ...
+#send2trash  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, jupyterlab_diff
+#setuptools  # <- datasette, datasette-graphql
+#six  # <- baresql, cookiecutter, datasette-graphql, graphene, html5lib, ...
+#sphinxcontrib-jquery  # <- sphinx_rtd_theme
+#sqlalchemy  # <- alembic, ipython-sql, optuna
+#sqlite-utils  # <- datasette-graphql
+#sqlparse  # <- ipython-sql
+#stack-data  # <- anywidget, ipycanvas, ipyleaflet, ipympl, ipython-sql, ...
+#statsmodels  # <- plotnine
+#tenacity  # <- google-genai, papermill
+#text-unidecode  # <- cookiecutter, python-slugify
+#threadpoolctl  # <- imbalanced-learn, mlxtend, prince, scikit-learn, skrub
+#tifffile  # <- scikit-image
+#tinycss2  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, jupyterlab_diff, ...
+#toolz  # <- cytoolz, dask, partd
+#tornado  # <- hvplot, jupyter, jupyter_bokeh, jupyter_server_terminals, jupyterlab_ai_commands, ...
+#tqdm  # <- foundry-local-sdk, hvplot, nltk, optuna, panel, ...
+#traittypes  # <- ipyleaflet
+#trove-classifiers  # <- hatchling
+#truststore  # <- anthropic, httpx2, openai, pydantic-ai-slim
+#typing-inspection  # <- agent-client-protocol, anthropic, fasta2a, fastapi, fastmcp-slim, ...
+#ujson  # <- pyls-spyder, python-lsp-black, python-lsp-ruff
+#uncertainties  # <- lmfit
+#uri-template  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, jupyterlab_diff
+#uvicorn  # <- datasette, datasette-graphql, streamlit
+#watchdog  # <- streamlit
+#wcwidth  # <- anywidget, ipycanvas, ipyleaflet, ipympl, ipython-sql, ...
+#webcolors  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, jupyterlab_diff
+#websocket-client  # <- jupyter, jupyterlab_ai_commands, jupyterlab_cell_input_footer, jupyterlab_commands_toolkit, jupyterlab_diff
+#websockets  # <- google-genai, streamlit
+#xyzservices  # <- folium, hvplot, ipyleaflet, jupyter_bokeh, panel
+#yarl  # <- aiohttp
+#zipp  # <- docstring-to-markdown, pyls-spyder, python-lsp-black, python-lsp-ruff
+
+# ---- notes kept from the source ----
+#3.15f slim
+# the essential
+#sv-ttk
+##msvc_runtime
+#asyncssh
+#azure-identity
+#cookiecutter
+#datasette
+#eval-type-backport
+#griffe
+#httpie
+#ipython
+#mistralai
+#msal-extensions
+#nltk
+#papermill
+#papermill
+#pydeck
+#pygithub
+#python-lsp-server
+#readme-renderer
+#sphinx-rtd-theme
+#sympy
+#terminado
+#twine
+#datashader
+#joserfc
+#psycopg2
+#pygithub
+#pympler
+#twine
+#jsonpath-python
+#fastavro
+#nbconvert
+#uuid-utils
+# mcp needs pywin
+#numpydoc
+#smmap
+#pyqtgraph
+#cookiecutter
+#ipykernel
+#readme-renderer
+#twine
+#fastavro
+#jupyter-console
+#pygithub
+#uc-micro-py
+#spyder-kernels
+#mssql-python
+#jupyter
+#dask
+# downgrading to ipykernel-7.4.0
+#watchfiles

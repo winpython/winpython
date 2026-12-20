@@ -4,7 +4,7 @@
 # is a new file rather than a copy of the workflow.
 
 cycle_dir     = "winpython/portable/cycle_2026_05"
-release_level = "b2"
+release_level = ""
 
 # The build publishes under "<this file's name with dashes><release level>", so
 # this cycle releases as 2026-05b1 and a respin is a release_level bump rather
