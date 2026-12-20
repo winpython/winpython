@@ -28,6 +28,6 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 """
 
-__version__ = '18.0.20261219'
+__version__ = '18.0.20261220'
 __license__ = __doc__
 __project_url__ = 'http://winpython.github.io/'
