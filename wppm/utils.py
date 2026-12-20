@@ -234,6 +234,10 @@ def patch_sourcefile(fname, in_text, out_text, silent_mode=False):
         print(f"patching {fname} from {in_text} to {out_text}")
     if Path(fname).is_file() and in_text != out_text:
         replace_in_file(Path(fname), [(in_text, out_text)])
+        # neither patched nor patchable: the upstream file has changed
+        with open(fname, "r", encoding=guess_encoding(fname)[0]) as f:
+            if out_text not in f.read():
+                print(f"Warning: patch not applied, {fname} no longer has: {in_text.strip()}", file=sys.stderr)
 
 def extract_archive(fname, targetdir=None, verbose=False):
     """Extract .zip, .exe or .tar.gz archive to a temporary directory.
