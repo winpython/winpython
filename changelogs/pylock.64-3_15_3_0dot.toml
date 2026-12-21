@@ -1,0 +1,35 @@
+lock-version = "1.0"
+created-by = "pip"
+
+[[packages]]
+name = "packaging"
+version = "26.3"
+
+[[packages.wheels]]
+name = "packaging-26.3-py3-none-any.whl"
+url = "https://files.pythonhosted.org/packages/63/34/ba1c580383c9eada3711951fef0795c80b829a078d72188184bcab9dd527/packaging-26.3-py3-none-any.whl"
+
+[packages.wheels.hashes]
+sha256 = "d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c"
+
+[[packages]]
+name = "sqlite-bro"
+version = "1.3.2"
+
+[[packages.wheels]]
+name = "sqlite_bro-1.3.2-py3-none-any.whl"
+url = "https://files.pythonhosted.org/packages/17/ce/51e2a8e3e11cfd7f8dffcdbbf080721322a1ad62533b58ebc26162a16038/sqlite_bro-1.3.2-py3-none-any.whl"
+
+[packages.wheels.hashes]
+sha256 = "0ecda886fbd9c9536cbc7192662be0a0b7d963e9df506dcc788cf1e37e572034"
+
+[[packages]]
+name = "wppm"
+version = "18.0.20261220"
+
+[[packages.wheels]]
+name = "wppm-18.0.20261220-py3-none-any.whl"
+url = "https://files.pythonhosted.org/packages/c2/49/1bed17f218de564b0979e03c1f83bd79d983c74fdf0a2a59d6037a148e47/wppm-18.0.20261220-py3-none-any.whl"
+
+[packages.wheels.hashes]
+sha256 = "05ec132c8bf5436b1f24fff36c8c6b2aab51540b265fc4c21ece0f12de14d997"
