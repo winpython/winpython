@@ -1,0 +1,6 @@
+packaging==26.3 \
+    --hash=sha256:d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c
+sqlite-bro==1.3.2 \
+    --hash=sha256:0ecda886fbd9c9536cbc7192662be0a0b7d963e9df506dcc788cf1e37e572034
+wppm==18.0.20261220 \
+    --hash=sha256:05ec132c8bf5436b1f24fff36c8c6b2aab51540b265fc4c21ece0f12de14d997
