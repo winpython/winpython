@@ -401,7 +401,8 @@ def outdated(pins, min_days=44, abi=None, requires=None, now=None):
         security = None
         if name in fixes:
             ids = [r["id"] for r in advisories if r["package"] == name]
-            security = dict(fixes[name], ids=", ".join(ids) if len(ids) <= 3 else f"{len(ids)} advisories")
+            ids = ", ".join(ids) if len(ids) <= 3 else f"{len(ids)} advisories"
+            security = dict(fixes[name], ids=f"{fixes[name]['severity'] or '?'}: {ids}")
         row = assess(name, version, meta, min_days, abi, plat, caps, now, security)
         if row:
             rows.append(row)

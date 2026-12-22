@@ -21,6 +21,7 @@ except ImportError:
 OSV = "https://api.osv.dev/v1"
 TIMEOUT = 30
 BATCH = 1000  # osv.dev limit per querybatch
+SEVERITIES = ("LOW", "MODERATE", "HIGH", "CRITICAL")   # GitHub's scale, as osv.dev carries it for GHSA
 
 
 def _call(url, payload=None):
@@ -77,8 +78,20 @@ def _fixed_in(vuln, name, installed):
     return str(min(fixes)) if fixes else ""
 
 
+def _severity(vuln):
+    """GitHub's severity of `vuln` (LOW .. CRITICAL), '' when not rated yet or not a GHSA record."""
+    level = str((vuln.get("database_specific") or {}).get("severity") or "").upper()
+    level = {"MEDIUM": "MODERATE"}.get(level, level)
+    return level if level in SEVERITIES else ""
+
+
+def worst(levels):
+    """The highest of severity `levels`, '' when none is rated."""
+    return max(levels, key=lambda s: SEVERITIES.index(s) + 1 if s in SEVERITIES else 0, default="")
+
+
 def audit(pins):
-    """Advisories per pinned package: [{package, version, id, aliases, fixed, summary}], sorted.
+    """Advisories per pinned package: [{package, version, id, aliases, fixed, severity, summary}], sorted.
 
     The same flaw is often published twice (PYSEC and GHSA, aliases of each
     other): it is reported once. A PYSEC record whose GHSA alias does not match
@@ -110,26 +123,28 @@ def audit(pins):
             continue   # its published GHSA alias was not a hit: GHSA carries the curated range
         seen.update((name, a) for a in [vid] + aliases)
         rows.append({"package": name, "version": version, "id": vid, "aliases": aliases,
-                     "fixed": _fixed_in(vuln, name, version),
+                     "fixed": _fixed_in(vuln, name, version), "severity": _severity(vuln),
                      "summary": vuln.get("summary") or (vuln.get("details") or "").split("\n")[0]})
     return rows
 
 
 def upgrades(rows):
-    """Per affected package, the version fixing all its advisories, and whether it is clean.
+    """Per affected package, the version fixing all its advisories, whether it is clean, its worst severity.
 
     The highest `fixed` can carry an advisory of its own (pypdf needed eleven
     releases to get past that), so the suggested versions are audited too: one
     more batch query. Not clean means a later release is needed; it is not
-    searched for. {package: {"version", "to", "clean"}}, `to` '' and `clean`
-    None when some advisory has no known fix.
+    searched for. {package: {"version", "to", "clean", "severity"}}, `to` ''
+    and `clean` None when some advisory has no known fix.
     """
     result = {}
     for row in rows:
-        entry = result.setdefault(row["package"], {"version": row["version"], "fixes": []})
+        entry = result.setdefault(row["package"], {"version": row["version"], "fixes": [], "levels": []})
         entry["fixes"].append(row["fixed"])
+        entry["levels"].append(row.get("severity", ""))
     for entry in result.values():
         fixes = entry.pop("fixes")
+        entry["severity"] = worst(entry.pop("levels"))
         entry["to"] = max(fixes, key=Version) if all(fixes) else ""
         entry["clean"] = None
     proposed = [(name, entry["to"]) for name, entry in result.items() if entry["to"]]

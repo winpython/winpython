@@ -206,12 +206,13 @@ publishes one index per release and flavor, in
 
 `-sa` asks [osv.dev](https://osv.dev) about the installed packages, or about the pins of
 a `pylock.toml` or `requirements.txt`. One line per affected package, with the version
-that fixes all its known advisories:
+that fixes all its known advisories, and the worst severity GitHub gave them
+(LOW, MODERATE, HIGH, CRITICAL; `?` until rated):
 
 ```console
 $ wppm pylock.toml -sa
-mako 1.3.12 -> 1.4.2  GHSA-5639-2j2p-m4mx
-nbconvert 7.17.1 -> 7.17.2  GHSA-pjvx-prjx-h659
+mako 1.3.12 -> 1.4.2  MODERATE  GHSA-5639-2j2p-m4mx
+nbconvert 7.17.1 -> 7.17.2  HIGH  GHSA-pjvx-prjx-h659
 ```
 
 `-v` adds each advisory's summary, `-j` gives JSON. The exit code is 1 when anything is
