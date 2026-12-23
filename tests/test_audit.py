@@ -26,7 +26,8 @@ def test_fixed_in_picks_lowest_fix_above_installed():
 
 
 def test_upgrades_flags_a_fix_with_advisories_of_its_own(monkeypatch):
-    rows = [{"package": "a", "version": "1.0", "fixed": "1.2"}, {"package": "a", "version": "1.0", "fixed": "1.10"},
+    rows = [{"package": "a", "version": "1.0", "fixed": "1.2", "severity": "HIGH"},
+            {"package": "a", "version": "1.0", "fixed": "1.10", "severity": "LOW"},
             {"package": "b", "version": "2.0", "fixed": "2.1"}, {"package": "c", "version": "3.0", "fixed": ""}]
     asked = []
     def fake_audit(pins):
@@ -35,9 +36,9 @@ def test_upgrades_flags_a_fix_with_advisories_of_its_own(monkeypatch):
     monkeypatch.setattr(audit, "audit", fake_audit)
     result = audit.upgrades(rows)
     assert sorted(asked) == [("a", "1.10"), ("b", "2.1")]
-    assert result == {"a": {"version": "1.0", "to": "1.10", "clean": True},
-                      "b": {"version": "2.0", "to": "2.1", "clean": False},
-                      "c": {"version": "3.0", "to": "", "clean": None}}
+    assert result == {"a": {"version": "1.0", "to": "1.10", "clean": True, "severity": "HIGH"},
+                      "b": {"version": "2.0", "to": "2.1", "clean": False, "severity": ""},
+                      "c": {"version": "3.0", "to": "", "clean": None, "severity": ""}}
 
 
 def test_pysec_kept_when_its_ghsa_alias_is_not_published(monkeypatch):
@@ -50,3 +51,11 @@ def test_pysec_kept_when_its_ghsa_alias_is_not_published(monkeypatch):
     monkeypatch.setattr(audit, "_call", fake_call)
     monkeypatch.setattr(audit, "_exists", lambda vid: vid == "GHSA-pub")
     assert [r["id"] for r in audit.audit([("orjson", "3.13.0")])] == ["PYSEC-1"]
+
+
+def test_severity_from_ghsa_record():
+    assert audit._severity({"database_specific": {"severity": "HIGH"}}) == "HIGH"
+    assert audit._severity({"database_specific": {"severity": "MEDIUM"}}) == "MODERATE"
+    assert audit._severity({"severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N"}]}) == ""
+    assert audit.worst(["LOW", "", "CRITICAL", "MODERATE"]) == "CRITICAL"
+    assert audit.worst(["", ""]) == ""
