@@ -85,6 +85,21 @@ runs:
             Copy-Item -Path $destfile_pylockwheel -Destination $whPath -Force
         }
 
+    - name: Security advisories
+      # Tells, never blocks: one warning per affected package, the list in the run summary.
+      shell: pwsh
+      run: |
+        $pythonExe = Join-Path "${{ inputs.build_location }}" "python\python.exe"
+        $verClean = "${{ inputs.winpy_ver }}" -replace '\.', '_'
+        $lock = "publish_output\pylock.${{ inputs.winpy_arch }}-$verClean.toml"
+        $out = @(& $pythonExe -X utf8 -m wppm $lock -sa 2>&1 | ForEach-Object { "$_" })
+        $out
+        $hits = @($out | Where-Object { $_ -and $_ -notmatch '^#' })
+        $hits | ForEach-Object { Write-Output "::warning title=wppm -sa ${{ inputs.winpy_ver }}::$_" }
+        @("### wppm -sa: ${{ inputs.winpy_ver }}", '```') + $out + @('```') |
+            Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
+        exit 0
+
     - name: Compress Build
       shell: pwsh
       run: |
