@@ -85,9 +85,14 @@ def _severity(vuln):
     return level if level in SEVERITIES else ""
 
 
+def rank(level):
+    """0 for unrated, 1 (LOW) to 4 (CRITICAL)."""
+    return SEVERITIES.index(level) + 1 if level in SEVERITIES else 0
+
+
 def worst(levels):
     """The highest of severity `levels`, '' when none is rated."""
-    return max(levels, key=lambda s: SEVERITIES.index(s) + 1 if s in SEVERITIES else 0, default="")
+    return max(levels, key=rank, default="")
 
 
 def audit(pins):
@@ -135,7 +140,8 @@ def upgrades(rows):
     releases to get past that), so the suggested versions are audited too: one
     more batch query. Not clean means a later release is needed; it is not
     searched for. {package: {"version", "to", "clean", "severity"}}, `to` ''
-    and `clean` None when some advisory has no known fix.
+    and `clean` None when some advisory has no known fix. Worst severity
+    first, unrated last, then by name.
     """
     result = {}
     for row in rows:
@@ -152,4 +158,4 @@ def upgrades(rows):
     for name, entry in result.items():
         if entry["to"]:
             entry["clean"] = name not in still
-    return result
+    return dict(sorted(result.items(), key=lambda item: (-rank(item[1]["severity"]), item[0].lower())))
