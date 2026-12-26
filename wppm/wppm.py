@@ -397,18 +397,8 @@ def main(test=False):
             rows = sorted(rows, key=lambda r: (order.index(r["package"]), -audit.rank(r["severity"]), r["id"]))
             print(json.dumps([dict(r, to=upgrades[r["package"]]["to"], clean=upgrades[r["package"]]["clean"]) for r in rows], indent=4))
         else:
-            # one line per package, with the version fixing all its known advisories; -v lists them
-            for package, up in upgrades.items():
-                own = sorted((r for r in rows if r["package"] == package), key=lambda r: -audit.rank(r["severity"]))
-                if not up["to"]:
-                    fix = " (no fix known for all)"
-                else:
-                    fix = f" -> {up['to']}" + ("" if up["clean"] else " (not clean yet: has advisories of its own)")
-                ids = ", ".join(r["id"] for r in own) if len(own) <= 3 else f"{len(own)} advisories"
-                print(f"{package} {up['version']}{fix}  {up['severity'] or '?'}  {ids}")
-                if args.verbose:
-                    for r in own:
-                        print(f"    {r['id']} -> {r['fixed'] or '?'}  {r['severity'] or '?'}  {utils.sum_up(r['summary'], 90)}")
+            for line in audit.report(rows, upgrades, args.verbose):
+                print(line)
             print(f"# {len(pins)} packages checked, {len(rows)} advisories in {len({r['package'] for r in rows})} packages", file=sys.stderr)
         sys.exit(1 if rows else 0)
     if args.outdated is not None:

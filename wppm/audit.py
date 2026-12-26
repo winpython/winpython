@@ -157,3 +157,23 @@ def upgrades(rows):
         if entry["to"]:
             entry["clean"] = name not in still
     return dict(sorted(result.items(), key=lambda item: (-rank(item[1]["severity"]), item[0].lower())))
+
+
+def report(rows, upgrades, verbose=False):
+    """The text report of `wppm -sa`: one line per package, worst severity first.
+
+    Each line has the version fixing all its known advisories; `verbose` lists them.
+    """
+    lines = []
+    for package, up in upgrades.items():
+        own = sorted((r for r in rows if r["package"] == package), key=lambda r: -rank(r["severity"]))
+        if not up["to"]:
+            fix = " (no fix known for all)"
+        else:
+            fix = f" -> {up['to']}" + ("" if up["clean"] else " (not clean yet: has advisories of its own)")
+        ids = ", ".join(r["id"] for r in own) if len(own) <= 3 else f"{len(own)} advisories"
+        lines.append(f"{package} {up['version']}{fix}  {up['severity'] or '?'}  {ids}")
+        if verbose:
+            lines += [f"    {r['id']} -> {r['fixed'] or '?'}  {r['severity'] or '?'}  {utils.sum_up(r['summary'], 90)}"
+                      for r in own]
+    return lines

@@ -44,3 +44,30 @@ def tree(package=".", extra="", depth=99, up=False, json=False, target=None):
     pip = PipData(target)
     walk = pip.up if up else pip.down
     print(walk(package, extra, depth, format="json" if json else "text", top_level=package == "."))
+
+
+def review(security_only=False, days=44, downloads=False, verbose=False, target=None):
+    """Print what is worth upgrading in this environment, security first, worst severity first.
+
+    One call for a notebook or JupyterLite: `import wppm; wppm.review()` is `wppm -o`,
+    `wppm.review(security_only=True)` is `wppm -sa`. `days` is how long a release
+    must have stood, `downloads` adds the ClickPy counts (-dl), `verbose` lists each
+    advisory (-sa -v). No subprocess; needs network. `target` is another Python.
+    """
+    from . import audit, outdated, piptree
+    pip = piptree.PipData(target)
+    pins = [(key, dist["version"]) for key, dist in pip.distro.items()]
+    if security_only:
+        rows = audit.audit(pins)
+        lines = audit.report(rows, audit.upgrades(rows), verbose)
+        lines.append(f"# {len(pins)} packages checked, {len(rows)} advisories in {len({r['package'] for r in rows})} packages")
+    else:
+        requires = {(key, dist["version"]): dist["requires_raw"] for key, dist in pip.distro.items()}
+        abi = outdated.target_abi(target)
+        rows, missing = outdated.outdated(pins, days, abi, requires)
+        if downloads:
+            outdated.add_downloads(rows)
+        lines = outdated.report(rows, days)
+        counts = "; ".join(f"{n} {s}" for s in outdated.HEADINGS if (n := sum(r["state"] == s for r in rows)))
+        lines.append(f"# {len(pins)} packages checked for {abi}: {counts}" + (f", {missing} not on PyPI" if missing else ""))
+    print("\n".join(lines))

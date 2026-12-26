@@ -151,11 +151,12 @@ Better still, skip the terminal: the tree engine is a plain importable module â€
 subprocess, no parsing of terminal output.
 
 In a notebook or JupyterLite, one call prints the whole environment from its
-top-level packages, like `wppm -tl -p`:
+top-level packages, like `wppm -tl -p`, and another what is worth upgrading:
 
 ```python
 >>> import wppm
 >>> wppm.tree()                         # wppm.tree("pandas"), up=True, json=True
+>>> wppm.review()                       # wppm -o; review(security_only=True) is wppm -sa
 ```
 
 The same engine, step by step:
