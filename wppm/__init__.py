@@ -28,7 +28,7 @@ FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
 OTHER DEALINGS IN THE SOFTWARE.
 """
 
-__version__ = '18.1.20261222'
+__version__ = '18.2.20261226'
 __license__ = __doc__
 __project_url__ = 'http://winpython.github.io/'
 
