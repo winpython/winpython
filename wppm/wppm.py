@@ -393,11 +393,13 @@ def main(test=False):
         rows = audit.audit(pins)
         upgrades = audit.upgrades(rows)
         if args.json:
+            order = list(upgrades)   # worst severity first
+            rows = sorted(rows, key=lambda r: (order.index(r["package"]), -audit.rank(r["severity"]), r["id"]))
             print(json.dumps([dict(r, to=upgrades[r["package"]]["to"], clean=upgrades[r["package"]]["clean"]) for r in rows], indent=4))
         else:
             # one line per package, with the version fixing all its known advisories; -v lists them
             for package, up in upgrades.items():
-                own = [r for r in rows if r["package"] == package]
+                own = sorted((r for r in rows if r["package"] == package), key=lambda r: -audit.rank(r["severity"]))
                 if not up["to"]:
                     fix = " (no fix known for all)"
                 else:
@@ -434,7 +436,7 @@ def main(test=False):
             for line in lines:
                 print(line)
         elif args.json:
-            print(json.dumps([{k: v for k, v in r.items() if k != "hashes"} for r in rows], indent=4))
+            print(json.dumps([{k: v for k, v in r.items() if k not in ("hashes", "rank")} for r in rows], indent=4))
         else:
             for line in outdated.report(rows, args.outdated):
                 print(line)

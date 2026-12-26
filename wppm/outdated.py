@@ -403,10 +403,12 @@ def outdated(pins, min_days=44, abi=None, requires=None, now=None):
             ids = [r["id"] for r in advisories if r["package"] == name]
             ids = ", ".join(ids) if len(ids) <= 3 else f"{len(ids)} advisories"
             security = dict(fixes[name], ids=f"{fixes[name]['severity'] or '?'}: {ids}")
+            security["rank"] = audit.rank(fixes[name]["severity"])
         row = assess(name, version, meta, min_days, abi, plat, caps, now, security)
         if row:
+            row["rank"] = security["rank"] if security else 0
             rows.append(row)
-    rows.sort(key=lambda r: (list(HEADINGS).index(r["state"]), r["package"].lower()))
+    rows.sort(key=order)
     return rows, missing
 
 
@@ -441,8 +443,13 @@ def add_downloads(rows, days=DL_DAYS):
                     row["note"] = ", ".join(filter(None, [f"most used: {v} {compact(n)}", row["note"]]))
         if row["state"] == "ready":
             row["state"] = "ready, popular" if proposed >= POPULAR * have and proposed else "ready, not yet popular"
-    rows.sort(key=lambda r: (list(HEADINGS).index(r["state"]), r["package"].lower()))
+    rows.sort(key=order)
     return len(missed), why
+
+
+def order(row):
+    """Report order: by group, worst severity first among security rows, then by name."""
+    return (list(HEADINGS).index(row["state"]), -row.get("rank", 0), row["package"].lower())
 
 
 HEADINGS = {   # in report order

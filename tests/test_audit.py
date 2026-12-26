@@ -59,3 +59,12 @@ def test_severity_from_ghsa_record():
     assert audit._severity({"severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N"}]}) == ""
     assert audit.worst(["LOW", "", "CRITICAL", "MODERATE"]) == "CRITICAL"
     assert audit.worst(["", ""]) == ""
+
+
+def test_upgrades_worst_severity_first(monkeypatch):
+    rows = [{"package": "a", "version": "1", "fixed": "2", "severity": "LOW"},
+            {"package": "b", "version": "1", "fixed": "2", "severity": ""},
+            {"package": "c", "version": "1", "fixed": "2", "severity": "HIGH"},
+            {"package": "d", "version": "1", "fixed": "2", "severity": "MODERATE"}]
+    monkeypatch.setattr(audit, "audit", lambda pins: [])
+    assert list(audit.upgrades(rows)) == ["c", "d", "a", "b"]
