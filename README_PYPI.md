@@ -150,6 +150,16 @@ $ wppm -p myapp -j | python -c "import sys,json; s=json.load(sys.stdin); [s.exte
 Better still, skip the terminal: the tree engine is a plain importable module — no
 subprocess, no parsing of terminal output.
 
+In a notebook or JupyterLite, one call prints the whole environment from its
+top-level packages, like `wppm -tl -p`:
+
+```python
+>>> import wppm
+>>> wppm.tree()                         # wppm.tree("pandas"), up=True, json=True
+```
+
+The same engine, step by step:
+
 ```python
 >>> from wppm import piptree
 >>> pip = piptree.PipData()             # or PipData(target=r"D:\WPy64\python")

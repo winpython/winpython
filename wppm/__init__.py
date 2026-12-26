@@ -31,3 +31,16 @@ OTHER DEALINGS IN THE SOFTWARE.
 __version__ = '18.1.20261222'
 __license__ = __doc__
 __project_url__ = 'http://winpython.github.io/'
+
+
+def tree(package=".", extra="", depth=99, up=False, json=False, target=None):
+    """Print the dependency tree of `package`, or of the whole environment from its top-level packages.
+
+    One call for a notebook or JupyterLite: `import wppm; wppm.tree()` is `wppm -tl -p`,
+    `wppm.tree("pandas", "mysql")` is `wppm -p pandas[mysql] -l99`, up=True is `-r`.
+    No subprocess. `target` is another Python, as for piptree.PipData.
+    """
+    from .piptree import PipData
+    pip = PipData(target)
+    walk = pip.up if up else pip.down
+    print(walk(package, extra, depth, format="json" if json else "text", top_level=package == "."))
