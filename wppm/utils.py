@@ -23,6 +23,16 @@ SOURCE_PATTERN = r'([a-zA-Z0-9\-\_\.]*)-([0-9\.\_]*[a-z]*[\-]?[0-9]*)(\.zip|\.ta
 # WHEELBIN_PATTERN defines what an acceptable binary wheel package is
 WHEELBIN_PATTERN = r'([a-zA-Z0-9\-\_\.]*)-([0-9\.\_]*[a-z0-9\+]*[0-9]?)-cp([0-9]*)\-[0-9|c|o|n|e|p|m]*\-(win32|win\_amd64)\.whl'
 
+def parallel_map(fn, items, jobs=8):
+    """list(map(fn, items)), on `jobs` threads where there are threads: Pyodide (JupyterLite) has none."""
+    items = list(items)
+    if sys.platform == "emscripten" or len(items) < 2:
+        return [fn(item) for item in items]
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(jobs) as pool:
+        return list(pool.map(fn, items))
+
+
 def get_install_root(path=None):
     """Return the root directory of the Python installation designated by *path*.
 

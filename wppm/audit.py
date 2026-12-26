@@ -8,7 +8,6 @@ import json
 import re
 import urllib.error
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import utils
@@ -112,12 +111,11 @@ def audit(pins):
         answers = _call(f"{OSV}/querybatch", {"queries": queries}).get("results", [])
         for (name, version), answer in zip(chunk, answers):
             hits += [(name, version, v["id"]) for v in answer.get("vulns") or []]
-    with ThreadPoolExecutor(8) as pool:
-        details = dict(zip((h[2] for h in hits), pool.map(lambda h: _call(f"{OSV}/vulns/{h[2]}"), hits)))
-        hit_ids = {h[2] for h in hits}
-        ghsa = sorted({a for vid, v in details.items() if vid.startswith("PYSEC")
-                       for a in v.get("aliases", []) if a.startswith("GHSA") and a not in hit_ids})
-        published = {a for a, ok in zip(ghsa, pool.map(_exists, ghsa)) if ok}
+    details = dict(zip((h[2] for h in hits), utils.parallel_map(lambda h: _call(f"{OSV}/vulns/{h[2]}"), hits)))
+    hit_ids = {h[2] for h in hits}
+    ghsa = sorted({a for vid, v in details.items() if vid.startswith("PYSEC")
+                   for a in v.get("aliases", []) if a.startswith("GHSA") and a not in hit_ids})
+    published = {a for a, ok in zip(ghsa, utils.parallel_map(_exists, ghsa)) if ok}
     rows, seen = [], set()
     for name, version, vid in sorted(hits, key=lambda h: (h[0].lower(), not h[2].startswith("GHSA"), h[2])):
         vuln = details[vid]

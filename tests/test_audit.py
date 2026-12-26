@@ -68,3 +68,14 @@ def test_upgrades_worst_severity_first(monkeypatch):
             {"package": "d", "version": "1", "fixed": "2", "severity": "MODERATE"}]
     monkeypatch.setattr(audit, "audit", lambda pins: [])
     assert list(audit.upgrades(rows)) == ["c", "d", "a", "b"]
+
+
+def test_parallel_map_without_threads(monkeypatch):
+    """JupyterLite (Pyodide) cannot start a thread: the map then runs in turn."""
+    from wppm import utils
+    import threading
+    monkeypatch.setattr(utils.sys, "platform", "emscripten")
+    def no_thread(self):
+        raise RuntimeError("can't start new thread")
+    monkeypatch.setattr(threading.Thread, "start", no_thread)
+    assert utils.parallel_map(lambda x: x * 2, [1, 2, 3]) == [2, 4, 6]

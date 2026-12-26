@@ -21,7 +21,6 @@ import sysconfig
 import time
 import urllib.error
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -34,7 +33,7 @@ except ImportError:
     from pip._vendor.packaging.requirements import Requirement
     from pip._vendor.packaging.version import Version
 
-from . import audit
+from . import audit, utils
 
 PYPI = "https://pypi.org/pypi"
 TIMEOUT = 30
@@ -385,11 +384,10 @@ def outdated(pins, min_days=44, abi=None, requires=None, now=None):
     plat = platform_tag()
     now = now or datetime.now(timezone.utc)
     pins = sorted(set(pins), key=lambda p: p[0].lower())
-    with ThreadPoolExecutor(JOBS) as pool:
-        metas = list(pool.map(lambda p: _get(f"{PYPI}/{p[0]}/json"), pins))
-        if requires is None:
-            infos = pool.map(lambda p: _get(f"{PYPI}/{p[0]}/{p[1]}/json"), pins)
-            requires = {p: ((i or {}).get("info") or {}).get("requires_dist") or [] for p, i in zip(pins, infos)}
+    metas = utils.parallel_map(lambda p: _get(f"{PYPI}/{p[0]}/json"), pins, JOBS)
+    if requires is None:
+        infos = utils.parallel_map(lambda p: _get(f"{PYPI}/{p[0]}/{p[1]}/json"), pins, JOBS)
+        requires = {p: ((i or {}).get("info") or {}).get("requires_dist") or [] for p, i in zip(pins, infos)}
     caps = survey(requires, marker_environment(abi))
     advisories = audit.audit(pins)
     fixes = audit.upgrades(advisories)
