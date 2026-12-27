@@ -166,22 +166,34 @@ def compact(n):
     return str(n)
 
 
-def _fetch(url, attempts=3):
+NOT_MODIFIED = b""   # a 304: what is kept is still right
+
+
+def _fetch(url, attempts=3, etag=None, seen=None):
     """The body of `url`, None for 404; retried, so a dropped connection is not 'no such package'.
 
     Asked gzipped. The gzip magic is checked rather than the header: a browser
-    (JupyterLite) hands over the body already inflated. Past the round's
-    deadline nothing more is asked; what did not answer is listed.
+    (JupyterLite) hands over the body already inflated. With `etag`, asked
+    conditionally: NOT_MODIFIED comes back for a 304, no body sent. The answer's
+    ETag goes in `seen`. Past the round's deadline nothing more is asked; what
+    did not answer is listed.
     """
-    request = urllib.request.Request(url, headers={"Accept-Encoding": "gzip"})
+    headers = {"Accept-Encoding": "gzip"}
+    if etag:
+        headers["If-None-Match"] = etag
+    request = urllib.request.Request(url, headers=headers)
     for attempt in range(attempts):
         if _deadline is not None and time.monotonic() > _deadline:
             break
         try:
             with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
                 body = response.read()
+                if seen is not None:
+                    seen["etag"] = response.headers.get("ETag")
             return gzip.decompress(body) if body[:2] == b"\x1f\x8b" else body
         except urllib.error.HTTPError as exc:
+            if exc.code == 304:
+                return NOT_MODIFIED
             if exc.code == 404:
                 return None
             if exc.code == 429 and attempt == 0:
@@ -197,9 +209,48 @@ def _get(url, attempts=3):
     """PyPI JSON, None for 404 or no answer."""
     body = _fetch(url, attempts)
     try:
-        return json.loads(body) if body is not None else None
+        return json.loads(body) if body else None
     except ValueError:
         return None
+
+
+# What PyPI said, kept between runs, so a second run asks little and gets
+# 304s: kinder to PyPI, and quick. A feed is asked again past FEED_FRESH, and
+# then conditionally (ETag); a release's files and requirements are kept
+# PAGE_FRESH, long enough for a day's runs, short enough to see a wheel added
+# later or a release yanked. Only the fields -o reads are kept.
+PYPI_CACHE = CACHE.parent / "pypi.json"
+FEED_FRESH = 900          # PyPI's own max-age
+PAGE_FRESH = 24 * 3600
+_store = {"feeds": {}, "versions": {}, "pages": {}}
+
+
+def _store_load():
+    global _store
+    try:
+        _store = json.loads(PYPI_CACHE.read_text(encoding="utf-8"))
+        for part in ("feeds", "versions", "pages"):
+            _store.setdefault(part, {})
+    except Exception:   # missing or unreadable: start afresh
+        _store = {"feeds": {}, "versions": {}, "pages": {}}
+    now = time.time()   # forget what is too old to be used again
+    for part, fresh in (("versions", PAGE_FRESH), ("pages", PAGE_FRESH)):
+        _store[part] = {k: v for k, v in _store[part].items() if now - v.get("at", 0) < fresh}
+
+
+def _store_save():
+    try:
+        PYPI_CACHE.parent.mkdir(parents=True, exist_ok=True)
+        PYPI_CACHE.write_text(json.dumps(_store), encoding="utf-8")
+    except OSError:   # a cache that cannot be written only costs requests
+        pass
+
+
+def _slim(files):
+    """Of each file, what -o reads."""
+    return [{"filename": f.get("filename", ""), "yanked": bool(f.get("yanked")),
+             "upload_time_iso_8601": f.get("upload_time_iso_8601"),
+             "digests": {"sha256": (f.get("digests") or {}).get("sha256")}} for f in files or []]
 
 
 # A project page lists every file ever released: 13 MB for pydantic-core, and
@@ -215,20 +266,32 @@ FEED_SIZE = 40
 
 def _feed(name):
     """[(version text, release time)] newest first, from the release feed; None for 404 or no answer."""
-    body = _fetch(f"{FEED}/{name}/releases.xml")
-    if body is None:
+    key = normalize(name)
+    kept = _store["feeds"].get(key)
+    if kept and time.time() - kept.get("at", 0) < FEED_FRESH:
+        body = NOT_MODIFIED
+    else:
+        seen = {}
+        body = _fetch(f"{FEED}/{name}/releases.xml", etag=(kept or {}).get("etag"), seen=seen)
+        if body is NOT_MODIFIED or body == NOT_MODIFIED:
+            if kept:
+                kept["at"] = time.time()
+    if body is None or (body == NOT_MODIFIED and not kept):
         return None
+    if body == NOT_MODIFIED:
+        return [(text, datetime.fromisoformat(when) if when else None) for text, when in kept["entries"]]
     import xml.etree.ElementTree as ET
     from email.utils import parsedate_to_datetime
     try:
-        items = ET.fromstring(body).iter("item")
         found = []
-        for item in items:
+        for item in ET.fromstring(body).iter("item"):
             when = item.findtext("pubDate")
             found.append(((item.findtext("title") or "").strip(), parsedate_to_datetime(when) if when else None))
-        return found
     except Exception:
         return None
+    _store["feeds"][key] = {"at": time.time(), "etag": seen.get("etag"),
+                            "entries": [[text, when.isoformat() if when else None] for text, when in found]}
+    return found
 
 
 class Releases:
@@ -245,7 +308,7 @@ class Releases:
 
     def whole(self):
         """The project page instead: every release. Asked only when the feed's part cannot answer."""
-        page = _get(f"{PYPI}/{self.name}/json")
+        page = _page(self.name)
         if page is None:
             self.partial = False   # no better to be had: answer from the feed
             return self
@@ -277,11 +340,34 @@ _pages = {}
 
 
 def _version_page(name, text):
-    """One release's PyPI JSON, kept for the round: requires_dist and files come from the same page."""
-    key = (normalize(name), text)
+    """One release's PyPI JSON, its requires_dist and files: requirements and wheels come from the same page."""
+    key = f"{normalize(name)}=={text}"
     if key not in _pages:
-        _pages[key] = _get(f"{PYPI}/{name}/{text}/json")
+        kept = _store["versions"].get(key)
+        if kept:
+            _pages[key] = kept
+        else:
+            page = _get(f"{PYPI}/{name}/{text}/json")
+            _pages[key] = page and {"at": time.time(),
+                                    "info": {"requires_dist": (page.get("info") or {}).get("requires_dist")},
+                                    "urls": _slim(page.get("urls"))}
+            if page:
+                _store["versions"][key] = _pages[key]
     return _pages[key]
+
+
+def _page(name):
+    """A whole project page, slimmed and kept: the rare package that reaches past its feed."""
+    key = normalize(name)
+    kept = _store["pages"].get(key)
+    if kept:
+        return kept
+    page = _get(f"{PYPI}/{name}/json")
+    if page is None:
+        return None
+    kept = {"at": time.time(), "releases": {text: _slim(files) for text, files in (page.get("releases") or {}).items()}}
+    _store["pages"][key] = kept
+    return kept
 
 
 def project(name, installed):
@@ -292,7 +378,7 @@ def project(name, installed):
         return Releases(name, entries, partial=not reaches)
     if entries is None and any(f"/{name}/" in url for url in _unanswered):
         return None   # no answer: said apart, not taken for 'not on PyPI'
-    page = _get(f"{PYPI}/{name}/json")
+    page = _page(name)
     return Releases.from_page(name, page) if page is not None else None
 
 
@@ -521,6 +607,7 @@ def outdated(pins, min_days=44, abi=None, requires=None, now=None):
     _deadline = time.monotonic() + FETCH_LIMIT
     del _unanswered[:]
     _pages.clear()
+    _store_load()
     sources = utils.parallel_map(lambda p: project(*p), pins, JOBS)
     if requires is None:
         infos = utils.parallel_map(lambda p: _version_page(*p), pins, JOBS)
@@ -545,6 +632,7 @@ def outdated(pins, min_days=44, abi=None, requires=None, now=None):
     found = [(pin, source) for pin, source in zip(pins, sources) if source is not None]
     rows = [row for row in utils.parallel_map(one, found, JOBS) if row]   # candidates' files are asked here
     _deadline = None
+    _store_save()
     silent = {name for name, _ in pins if any(f"/{name}/" in url for url in _unanswered)}
     if _unanswered:
         names = sorted(silent)

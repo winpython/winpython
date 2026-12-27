@@ -13,6 +13,7 @@ ENV = outdated.marker_environment("cp315")
 @pytest.fixture(autouse=True)
 def no_real_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(outdated, "CACHE", tmp_path / "clickpy.json")
+    monkeypatch.setattr(outdated, "PYPI_CACHE", tmp_path / "pypi.json")
 
 
 def files(days, *wheels):
@@ -144,7 +145,7 @@ def test_downloads_unreachable_is_not_fatal(monkeypatch):
 def test_clickpy_never_called_without_dl(monkeypatch):
     """-dl is opt-in: outdated() itself must not reach the third party."""
     monkeypatch.setattr(outdated, "downloads", lambda *a, **k: (_ for _ in ()).throw(AssertionError("called")))
-    monkeypatch.setattr(outdated, "_fetch", lambda url, attempts=3: None)
+    monkeypatch.setattr(outdated, "_fetch", lambda url, *a, **k: None)
     monkeypatch.setattr(outdated.audit, "audit", lambda pins: [])
     rows, missing = outdated.outdated([("a", "1.0")], requires={("a", "1.0"): []})
     assert rows == [] and missing == 1
@@ -309,3 +310,22 @@ def test_partial_feed_reads_the_page_only_when_nothing_in_it_installs():
                        partial=True, page=page)
     row = outdated.assess("a", "1.0", src, 44, "cp315", "win_amd64", {}, NOW)
     assert (row["state"], row["to"]) == ("ready", "1.1")
+
+
+def test_feed_kept_and_asked_again_conditionally(monkeypatch):
+    feed = (b'<rss><channel><item><title>1.1</title><pubDate>Sat, 26 Dec 2026 23:22:32 GMT</pubDate></item>'
+            b'<item><title>1.0</title><pubDate>Mon, 30 Nov 2026 08:24:02 GMT</pubDate></item></channel></rss>')
+    asked = []
+    def fetch(url, attempts=3, etag=None, seen=None):
+        asked.append(etag)
+        if etag == '"e1"':
+            return outdated.NOT_MODIFIED
+        seen["etag"] = '"e1"'
+        return feed
+    monkeypatch.setattr(outdated, "_fetch", fetch)
+    monkeypatch.setattr(outdated, "_store", {"feeds": {}, "versions": {}, "pages": {}})
+    first = outdated._feed("a")
+    assert [t for t, _ in first] == ["1.1", "1.0"]
+    assert outdated._feed("a") == first and asked == [None]          # fresh: not asked at all
+    outdated._store["feeds"]["a"]["at"] -= outdated.FEED_FRESH + 1
+    assert outdated._feed("a") == first and asked == [None, '"e1"']  # stale: asked with its ETag, 304
