@@ -144,7 +144,7 @@ def test_downloads_unreachable_is_not_fatal(monkeypatch):
 def test_clickpy_never_called_without_dl(monkeypatch):
     """-dl is opt-in: outdated() itself must not reach the third party."""
     monkeypatch.setattr(outdated, "downloads", lambda *a, **k: (_ for _ in ()).throw(AssertionError("called")))
-    monkeypatch.setattr(outdated, "_get", lambda url: None)
+    monkeypatch.setattr(outdated, "_fetch", lambda url, attempts=3: None)
     monkeypatch.setattr(outdated.audit, "audit", lambda pins: [])
     rows, missing = outdated.outdated([("a", "1.0")], requires={("a", "1.0"): []})
     assert rows == [] and missing == 1
@@ -279,3 +279,33 @@ def test_get_past_the_deadline_asks_nothing(monkeypatch):
     monkeypatch.setattr(od.urllib.request, "urlopen", lambda *a, **k: 1 / 0)
     assert od._get("https://pypi.org/pypi/regex/json") is None
     assert od._unanswered == ["https://pypi.org/pypi/regex/json"]
+
+
+def _feed_source(entries, files, partial=False, page=None, asked=None):
+    src = outdated.Releases("a", entries, partial=partial)
+    src.files = lambda text: (asked.append(text) if asked is not None else None) or files.get(text, [])
+    if page is not None:
+        src.whole = lambda: outdated.Releases.from_page("a", page)
+    return src
+
+
+def test_feed_asks_files_only_as_far_as_needed():
+    when = lambda days: NOW - timedelta(days=days)
+    asked = []
+    src = _feed_source([("1.3", when(5)), ("1.2", when(60)), ("1.1", when(90)), ("1.0", when(300))],
+                       {"1.0": files(300, "a-1.0-py3-none-any.whl"), "1.2": files(60, "a-1.2-py3-none-any.whl"),
+                        "1.3": files(5, "a-1.3-py3-none-any.whl")}, asked=asked)
+    row = outdated.assess("a", "1.0", src, 44, "cp315", "win_amd64", {}, NOW)
+    assert (row["state"], row["to"], row["note"]) == ("ready", "1.2", "1.3 too new: 5d")
+    assert "1.1" not in asked   # older than the answer: never looked at
+
+
+def test_partial_feed_reads_the_page_only_when_nothing_in_it_installs():
+    when = lambda days: NOW - timedelta(days=days)
+    page = {"releases": {"1.0": files(300, "a-1.0-cp315-cp315-win_amd64.whl"),
+                         "1.1": files(200, "a-1.1-cp315-cp315-win_amd64.whl"),
+                         "2.0": files(60, "a-2.0-cp39-abi3-linux_x86_64.whl")}}
+    src = _feed_source([("2.0", when(60))], {"1.0": page["releases"]["1.0"], "2.0": page["releases"]["2.0"]},
+                       partial=True, page=page)
+    row = outdated.assess("a", "1.0", src, 44, "cp315", "win_amd64", {}, NOW)
+    assert (row["state"], row["to"]) == ("ready", "1.1")
