@@ -13,6 +13,7 @@ ENV = outdated.marker_environment("cp315")
 @pytest.fixture(autouse=True)
 def no_real_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(outdated, "CACHE", tmp_path / "clickpy.json")
+    monkeypatch.setattr(outdated, "PYPI_CACHE", tmp_path / "pypi.json")
 
 
 def files(days, *wheels):
@@ -144,7 +145,7 @@ def test_downloads_unreachable_is_not_fatal(monkeypatch):
 def test_clickpy_never_called_without_dl(monkeypatch):
     """-dl is opt-in: outdated() itself must not reach the third party."""
     monkeypatch.setattr(outdated, "downloads", lambda *a, **k: (_ for _ in ()).throw(AssertionError("called")))
-    monkeypatch.setattr(outdated, "_get", lambda url: None)
+    monkeypatch.setattr(outdated, "_fetch", lambda url, *a, **k: None)
     monkeypatch.setattr(outdated.audit, "audit", lambda pins: [])
     rows, missing = outdated.outdated([("a", "1.0")], requires={("a", "1.0"): []})
     assert rows == [] and missing == 1
@@ -257,3 +258,70 @@ def test_propose_without_a_hash_keeps_a_hashed_pin():
     assert taken == 0 and lines == HASHED
     lines, taken = outdated.propose(rows, ["numpy==2.5.3"])   # no hashes in the file: none needed
     assert (taken, lines) == (1, ["numpy==2.5.4"])
+
+
+def test_get_asks_gzip_and_takes_both(monkeypatch):
+    import gzip, io, json as js
+    from wppm import outdated as od
+    bodies = [gzip.compress(b'{"a": 1}'), b'{"a": 2}']   # gzipped, and already inflated (browser)
+    seen = []
+    def fake(request, timeout):
+        seen.append(request.get_header("Accept-encoding"))
+        return io.BytesIO(bodies.pop(0))
+    monkeypatch.setattr(od.urllib.request, "urlopen", fake)
+    assert od._get("https://x/a/json") == {"a": 1} and od._get("https://x/b/json") == {"a": 2}
+    assert seen == ["gzip", "gzip"]
+
+
+def test_get_past_the_deadline_asks_nothing(monkeypatch):
+    from wppm import outdated as od
+    monkeypatch.setattr(od, "_deadline", od.time.monotonic() - 1)
+    monkeypatch.setattr(od, "_unanswered", [])
+    monkeypatch.setattr(od.urllib.request, "urlopen", lambda *a, **k: 1 / 0)
+    assert od._get("https://pypi.org/pypi/regex/json") is None
+    assert od._unanswered == ["https://pypi.org/pypi/regex/json"]
+
+
+def _feed_source(entries, files, partial=False, page=None, asked=None):
+    src = outdated.Releases("a", entries, partial=partial)
+    src.files = lambda text: (asked.append(text) if asked is not None else None) or files.get(text, [])
+    if page is not None:
+        src.whole = lambda: outdated.Releases.from_page("a", page)
+    return src
+
+
+def test_feed_asks_files_only_as_far_as_needed():
+    when = lambda days: NOW - timedelta(days=days)
+    asked = []
+    src = _feed_source([("1.3", when(5)), ("1.2", when(60)), ("1.1", when(90)), ("1.0", when(300))],
+                       {"1.0": files(300, "a-1.0-py3-none-any.whl"), "1.2": files(60, "a-1.2-py3-none-any.whl"),
+                        "1.3": files(5, "a-1.3-py3-none-any.whl")}, asked=asked)
+    row = outdated.assess("a", "1.0", src, 44, "cp315", "win_amd64", {}, NOW)
+    assert (row["state"], row["to"], row["note"]) == ("ready", "1.2", "1.3 too new: 5d")
+    assert "1.1" not in asked   # older than the answer: never looked at
+
+
+def test_partial_feed_says_what_it_did_not_look_at():
+    when = lambda days: NOW - timedelta(days=days)
+    src = _feed_source([("2.1", when(5)), ("2.0", when(20))], {"1.0": files(300, "a-1.0-py3-none-any.whl")}, partial=True)
+    row = outdated.assess("a", "1.0", src, 44, "cp315", "win_amd64", {}, NOW)
+    assert row["state"] == "too new" and "40+ releases since 1.0, older ones not looked at" in row["note"]
+
+
+def test_feed_kept_and_asked_again_conditionally(monkeypatch):
+    feed = (b'<rss><channel><item><title>1.1</title><pubDate>Sat, 26 Dec 2026 23:22:32 GMT</pubDate></item>'
+            b'<item><title>1.0</title><pubDate>Mon, 30 Nov 2026 08:24:02 GMT</pubDate></item></channel></rss>')
+    asked = []
+    def fetch(url, attempts=3, etag=None, seen=None):
+        asked.append(etag)
+        if etag == '"e1"':
+            return outdated.NOT_MODIFIED
+        seen["etag"] = '"e1"'
+        return feed
+    monkeypatch.setattr(outdated, "_fetch", fetch)
+    monkeypatch.setattr(outdated, "_store", {"feeds": {}, "versions": {}})
+    first = outdated._feed("a")
+    assert [t for t, _ in first] == ["1.1", "1.0"]
+    assert outdated._feed("a") == first and asked == [None]          # fresh: not asked at all
+    outdated._store["feeds"]["a"]["at"] -= outdated.FEED_FRESH + 1
+    assert outdated._feed("a") == first and asked == [None, '"e1"']  # stale: asked with its ETag, 304

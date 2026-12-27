@@ -150,6 +150,17 @@ $ wppm -p myapp -j | python -c "import sys,json; s=json.load(sys.stdin); [s.exte
 Better still, skip the terminal: the tree engine is a plain importable module — no
 subprocess, no parsing of terminal output.
 
+In a notebook or JupyterLite, one call prints the whole environment from its
+top-level packages, like `wppm -tl -p`, and another what is worth upgrading:
+
+```python
+>>> import wppm
+>>> wppm.tree()                         # wppm.tree("pandas"), up=True, json=True
+>>> wppm.review()                       # wppm -o; review(security_only=True) is wppm -sa
+```
+
+The same engine, step by step:
+
 ```python
 >>> from wppm import piptree
 >>> pip = piptree.PipData()             # or PipData(target=r"D:\WPy64\python")
@@ -214,6 +225,21 @@ $ wppm pylock.toml -sa
 mako 1.3.12 -> 1.4.2  MODERATE  GHSA-5639-2j2p-m4mx
 nbconvert 7.17.1 -> 7.17.2  HIGH  GHSA-pjvx-prjx-h659
 ```
+
+A flaw matters through the packages you chose. `-tl` reads the advisories from
+the top-level packages down, one line each. When a package's requirement still
+excludes the fix, it names the first release of that package that allows it
+(asked of PyPI):
+
+```console
+$ wppm -sa -tl
+flit 4.2.0  HIGH  docutils 0.22.4 -> 0.23.1
+spyder 6.1.9  HIGH  docutils 0.22.4 -> 0.23.1 needs sphinx 9.2.0
+twine 7.0.0  HIGH  docutils 0.22.4 -> 0.23.1
+```
+
+`-sa -tl -v` shows every branch down to the flaw. It needs an installed
+environment: a requirements file carries no dependency graph.
 
 `-v` adds each advisory's summary, `-j` gives JSON. The exit code is 1 when anything is
 found, so it can gate a build. It needs network access.

@@ -349,7 +349,7 @@ def main(test=False):
                         help="compare two package indexes, whichever two you choose: wppm -diff WinPythonslim-64bit-3.13.5.0.md WinPythonslim-64bit-3.14.7.0.md\nany two releases or flavors, in either direction -- they need not be consecutive")
     parser.add_argument("-p",dest="pipdown",action="store_true",help="show Package (!= missing) dependencies of the given package[option], [.]=all: wppm -p pandas[.]")
     parser.add_argument("-r", dest="pipup", action="store_true", help=f"show Reverse (!= constraining) dependancies of the given package[option]: wppm -r pytest![test]")
-    parser.add_argument("-tl", "--top-level", action="store_true", help="keep only the entries no other entry pulls in, sorted: wppm -tl, wppm requirements.txt -tl -v\nwith -p or -r, start the tree from them instead of every package: wppm -tl -p")
+    parser.add_argument("-tl", "--top-level", action="store_true", help="keep only the entries no other entry pulls in, sorted: wppm -tl, wppm requirements.txt -tl -v\nwith -p or -r, start the tree from them instead of every package: wppm -tl -p\nwith -sa, which of them carries an advisory, and which upgrade unblocks its fix: wppm -sa -tl")
     parser.add_argument("-l", dest="levels", type=int, default=-1, help="show 'LEVELS' levels of dependencies (with -p, -r): wppm -p pandas -l1")
     parser.add_argument("-sa", "--audit", action="store_true", help="show known security advisories (osv.dev) of installed packages, or of a pylock.toml / requirements.txt: wppm -sa, wppm pylock.toml -sa")
     parser.add_argument("-o", "--outdated", type=int, nargs="?", const=44, default=None, metavar="DAYS",
@@ -389,26 +389,28 @@ def main(test=False):
     if args.audit:
         from . import audit
         source = next((Path(f) for f in args.fname if f and Path(f).is_file()), None)
-        pins = audit.pins_from_file(source) if source else piptree.PipData(targetpython, args.wheelsource).pip_list()
+        if source and args.top_level:
+            raise RuntimeError("-sa -tl reads the dependency graph of an installed environment, a file has none")
+        pip = None if source else piptree.PipData(targetpython, args.wheelsource)
+        pins = audit.pins_from_file(source) if source else pip.pip_list()
         rows = audit.audit(pins)
         upgrades = audit.upgrades(rows)
-        if args.json:
+        if args.top_level:
+            # downward, as a user thinks: the packages someone chose, down to what they carry
+            forest = audit.exposure(pip.exposed(upgrades), rows, upgrades)
+            if args.json or args.verbose:   # -v: every branch from the chosen package down to the flaw
+                print(pip._format_tree(forest, 4, "json" if args.json else "text"))
+            else:
+                print("\n".join(audit.exposure_lines(forest)))
+            print(f"# {len(pins)} packages checked, {len(rows)} advisories in {len(upgrades)} packages,"
+                  f" under {len(forest)} top-level packages", file=sys.stderr)
+        elif args.json:
             order = list(upgrades)   # worst severity first
             rows = sorted(rows, key=lambda r: (order.index(r["package"]), -audit.rank(r["severity"]), r["id"]))
             print(json.dumps([dict(r, to=upgrades[r["package"]]["to"], clean=upgrades[r["package"]]["clean"]) for r in rows], indent=4))
         else:
-            # one line per package, with the version fixing all its known advisories; -v lists them
-            for package, up in upgrades.items():
-                own = sorted((r for r in rows if r["package"] == package), key=lambda r: -audit.rank(r["severity"]))
-                if not up["to"]:
-                    fix = " (no fix known for all)"
-                else:
-                    fix = f" -> {up['to']}" + ("" if up["clean"] else " (not clean yet: has advisories of its own)")
-                ids = ", ".join(r["id"] for r in own) if len(own) <= 3 else f"{len(own)} advisories"
-                print(f"{package} {up['version']}{fix}  {up['severity'] or '?'}  {ids}")
-                if args.verbose:
-                    for r in own:
-                        print(f"    {r['id']} -> {r['fixed'] or '?'}  {r['severity'] or '?'}  {utils.sum_up(r['summary'], 90)}")
+            for line in audit.report(rows, upgrades, args.verbose):
+                print(line)
             print(f"# {len(pins)} packages checked, {len(rows)} advisories in {len({r['package'] for r in rows})} packages", file=sys.stderr)
         sys.exit(1 if rows else 0)
     if args.outdated is not None:

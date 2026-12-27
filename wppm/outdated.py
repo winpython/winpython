@@ -13,15 +13,17 @@ Security fixes (osv.dev, as for -sa) are proposed whatever their age.
 PyPI's public JSON, no key. Having stood `min_days` is the stand-in for
 popularity; -dl measures it, from ClickPy, on request only.
 """
+import gzip
 import json
 import os
 import re
 import sys
 import sysconfig
+import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -34,11 +36,16 @@ except ImportError:
     from pip._vendor.packaging.requirements import Requirement
     from pip._vendor.packaging.version import Version
 
-from . import audit
+from . import audit, utils
 
 PYPI = "https://pypi.org/pypi"
 TIMEOUT = 30
 JOBS = 12
+# the whole PyPI round, not one request: past it, what has not answered is said
+# so and left out, rather than holding the report (2026-12: 370s, cancelled)
+FETCH_LIMIT = 180
+_deadline = None
+_unanswered = []
 # Downloads per version, only with -dl: ClickHouse's public ClickPy demo, no key,
 # fed by the PSF's PyPI download logs. A third party, so never called unasked.
 CLICKPY = "https://sql-clickhouse.clickhouse.com/?user=demo"
@@ -161,19 +168,251 @@ def compact(n):
     return str(n)
 
 
-def _get(url, attempts=3):
-    """PyPI JSON, None for 404; retried, so a dropped connection is not 'no such package'."""
+NOT_MODIFIED = b""   # a 304: what is kept is still right
+
+
+def _fetch(url, attempts=3, etag=None, seen=None):
+    """The body of `url`, None for 404; retried, so a dropped connection is not 'no such package'.
+
+    Asked gzipped. The gzip magic is checked rather than the header: a browser
+    (JupyterLite) hands over the body already inflated. With `etag`, asked
+    conditionally: NOT_MODIFIED comes back for a 304, no body sent. The answer's
+    ETag goes in `seen`. Past the round's deadline nothing more is asked; what
+    did not answer is listed.
+    """
+    headers = {"Accept-Encoding": "gzip", "User-Agent": "wppm"}
+    if etag:
+        headers["If-None-Match"] = etag
     for attempt in range(attempts):
+        if _deadline is not None and time.monotonic() > _deadline:
+            break
         try:
-            with urllib.request.urlopen(url, timeout=TIMEOUT) as response:
-                return json.load(response)
-        except urllib.error.HTTPError as exc:
-            if exc.code == 404:
+            status, body, tag = _once(url, headers)
+            if status == 200:
+                _progress()
+                if seen is not None:
+                    seen["etag"] = tag
+                return gzip.decompress(body) if body[:2] == b"\x1f\x8b" else body
+            if status == 304:
+                _progress()
+                return NOT_MODIFIED
+            if status == 404:
+                _progress()
                 return None
-        except (OSError, ValueError):
-            pass
+            if status == 429 and attempt == 0:
+                print(f"# PyPI asks to slow down (429) on {url}", file=sys.stderr)
+        except (OSError, EOFError, http_client_errors()):
+            _local.__dict__.pop("pypi", None)   # a broken connection: the next try opens a new one
         time.sleep(1 + attempt)
+    _unanswered.append(url)
     return None
+
+
+# One kept-alive connection to pypi.org per worker thread: a fresh HTTPS
+# connection per request spends most of its time on the TLS handshake (20 feeds:
+# 6.3 s one connection each, 1.2 s on one kept open). Kinder to PyPI too.
+# Pyodide has no sockets: there urllib goes through the browser, which keeps
+# its own connections.
+_local = threading.local()
+PYPI_HOST = "pypi.org"
+
+
+def http_client_errors():
+    import http.client
+    return http.client.HTTPException
+
+
+def _once(url, headers, redirects=3):
+    """(status, body, ETag) of one GET."""
+    prefix = f"https://{PYPI_HOST}/"
+    if url.startswith(prefix) and sys.platform != "emscripten":
+        import http.client
+        for _ in range(redirects + 1):
+            conn = getattr(_local, "pypi", None)
+            if conn is None:
+                conn = _local.pypi = http.client.HTTPSConnection(PYPI_HOST, timeout=TIMEOUT)
+            conn.request("GET", url[len(prefix) - 1:], headers=headers)
+            response = conn.getresponse()
+            body = response.read()
+            if response.status in (301, 302, 307, 308) and response.getheader("Location"):
+                url = urllib.parse.urljoin(url, response.getheader("Location"))
+                continue
+            return response.status, body, response.getheader("ETag")
+        return 310, b"", None
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=TIMEOUT) as response:
+            return 200, response.read(), getattr(response, "headers", {}).get("ETag")
+    except urllib.error.HTTPError as exc:
+        return exc.code, b"", None
+
+
+# A cold run asks PyPI some 800 times: a newcomer should see it moving.
+_count = {"done": 0, "total": 0, "shown": 0.0}
+_count_lock = threading.Lock()
+
+
+def _progress():
+    with _count_lock:
+        _count["done"] += 1
+        now = time.monotonic()
+        if not _count["total"] or now - _count["shown"] < 0.5 or not sys.stderr.isatty():
+            return
+        _count["shown"] = now
+        sys.stderr.write(f"\r# PyPI: {_count['done']} answers, {_count['total']} packages ... ")
+        sys.stderr.flush()
+
+
+def _get(url, attempts=3):
+    """PyPI JSON, None for 404 or no answer."""
+    body = _fetch(url, attempts)
+    try:
+        return json.loads(body) if body else None
+    except ValueError:
+        return None
+
+
+# What PyPI said, kept between runs, so a second run asks little and gets
+# 304s: kinder to PyPI, and quick. A feed is asked again past FEED_FRESH, and
+# then conditionally (ETag); a release's files and requirements are kept
+# PAGE_FRESH, long enough for a day's runs, short enough to see a wheel added
+# later or a release yanked. Only the fields -o reads are kept.
+PYPI_CACHE = CACHE.parent / "pypi.json"
+FEED_FRESH = 900          # PyPI's own max-age
+PAGE_FRESH = 24 * 3600
+_store = {"feeds": {}, "versions": {}}
+
+
+def _store_load():
+    global _store
+    try:
+        _store = json.loads(PYPI_CACHE.read_text(encoding="utf-8"))
+        for part in ("feeds", "versions"):
+            _store.setdefault(part, {})
+    except Exception:   # missing or unreadable: start afresh
+        _store = {"feeds": {}, "versions": {}}
+    now = time.time()   # forget what is too old to be used again
+    for part, fresh in (("versions", PAGE_FRESH),):
+        _store[part] = {k: v for k, v in _store[part].items() if now - v.get("at", 0) < fresh}
+
+
+def _store_save():
+    try:
+        PYPI_CACHE.parent.mkdir(parents=True, exist_ok=True)
+        PYPI_CACHE.write_text(json.dumps(_store), encoding="utf-8")
+    except OSError:   # a cache that cannot be written only costs requests
+        pass
+
+
+def _slim(files):
+    """Of each file, what -o reads."""
+    return [{"filename": f.get("filename", ""), "yanked": bool(f.get("yanked")),
+             "upload_time_iso_8601": f.get("upload_time_iso_8601"),
+             "digests": {"sha256": (f.get("digests") or {}).get("sha256")}} for f in files or []]
+
+
+# A project page lists every file ever released: 13 MB for pydantic-core, and
+# growing with each release. So -o reads the release feed instead -- the last
+# FEED_SIZE releases with their dates, ~15 KB whatever the history -- and asks
+# for one release's files only when it is a candidate. When the installed
+# version is older than the whole feed, the feed still holds the newest
+# releases, which is where the answer usually is; older ones are not looked
+# at, and the row says so. The project page is never read: it alone took 31 s
+# for hypothesis, and it grows with every release.
+FEED = "https://pypi.org/rss/project"
+FEED_SIZE = 40
+
+
+def _feed(name):
+    """[(version text, release time)] newest first, from the release feed; None for 404 or no answer."""
+    key = normalize(name)
+    kept = _store["feeds"].get(key)
+    if kept and time.time() - kept.get("at", 0) < FEED_FRESH:
+        body = NOT_MODIFIED
+    else:
+        seen = {}
+        body = _fetch(f"{FEED}/{name}/releases.xml", etag=(kept or {}).get("etag"), seen=seen)
+        if body is NOT_MODIFIED or body == NOT_MODIFIED:
+            if kept:
+                kept["at"] = time.time()
+    if body is None or (body == NOT_MODIFIED and not kept):
+        return None
+    if body == NOT_MODIFIED:
+        return [(text, datetime.fromisoformat(when) if when else None) for text, when in kept["entries"]]
+    import xml.etree.ElementTree as ET
+    from email.utils import parsedate_to_datetime
+    try:
+        found = []
+        for item in ET.fromstring(body).iter("item"):
+            when = item.findtext("pubDate")
+            found.append(((item.findtext("title") or "").strip(), parsedate_to_datetime(when) if when else None))
+    except Exception:
+        return None
+    _store["feeds"][key] = {"at": time.time(), "etag": seen.get("etag"),
+                            "entries": [[text, when.isoformat() if when else None] for text, when in found]}
+    return found
+
+
+class Releases:
+    """What -o needs of a project's releases: versions and dates now, files when asked.
+
+    `entries` is [(version text, release time)]. `files` holds the files
+    already known (all of them, when read from the project page); any other
+    release is asked of PyPI, one small page per version.
+    """
+
+    def __init__(self, name, entries, files=None, partial=False):
+        self.name, self.entries, self._files = name, entries, dict(files or {})
+        self.partial = partial   # the feed does not reach back to the installed version
+
+    @classmethod
+    def from_page(cls, name, meta):
+        """From a project page: every release, files included, nothing more to ask."""
+        releases = (meta or {}).get("releases") or {}
+        live = [(text, released(files)) for text, files in releases.items()
+                if files and not all(f.get("yanked") for f in files)]
+        known = cls(name, live, releases)
+        known.complete = True
+        return known
+
+    complete = False
+
+    def files(self, text):
+        if text not in self._files:
+            self._files[text] = [] if self.complete else (_version_page(self.name, text) or {}).get("urls") or []
+        return self._files[text]
+
+    def live(self, text):
+        files = self.files(text)
+        return bool(files) and not all(f.get("yanked") for f in files)
+
+
+_pages = {}
+
+
+def _version_page(name, text):
+    """One release's PyPI JSON, its requires_dist and files: requirements and wheels come from the same page."""
+    key = f"{normalize(name)}=={text}"
+    if key not in _pages:
+        kept = _store["versions"].get(key)
+        if kept:
+            _pages[key] = kept
+        else:
+            page = _get(f"{PYPI}/{name}/{text}/json")
+            _pages[key] = page and {"at": time.time(),
+                                    "info": {"requires_dist": (page.get("info") or {}).get("requires_dist")},
+                                    "urls": _slim(page.get("urls"))}
+            if page:
+                _store["versions"][key] = _pages[key]
+    return _pages[key]
+
+
+def project(name, installed):
+    """Releases of `name` from its feed, None when PyPI has no such project (or did not answer)."""
+    entries = _feed(name)
+    if not entries:
+        return None
+    reaches = len(entries) < FEED_SIZE or any(text == installed for text, _ in entries)
+    return Releases(name, entries, partial=not reaches)
 
 
 def target_abi(target=None):
@@ -294,22 +533,21 @@ def assess(name, installed, meta, min_days, abi, plat, caps, now, security=None)
     """One row: {package, version, state, to, days, note}, or None when nothing newer.
 
     state is security, ready, held (newer exists, none installs here) or
-    too new (nothing newer has stood min_days yet).
+    too new (nothing newer has stood min_days yet). `meta` is a Releases, or a
+    project page. Files are looked at newest aged release first, and only as
+    far as needed: from the feed, each look is one small PyPI page.
     """
-    releases = (meta or {}).get("releases") or {}
+    source = meta if isinstance(meta, Releases) else Releases.from_page(name, meta)
     mine = _version(installed)
     if mine is None:
         return None
     allow_pre = mine.is_prerelease   # a 3.15 build living on betas keeps seeing betas
     newer = []
-    for text, files in releases.items():
+    for text, when in source.entries:
         v = _version(text)
-        if v is None or v <= mine or not files or all(f.get("yanked") for f in files):
+        if v is None or v <= mine or (v.is_prerelease and not allow_pre):
             continue
-        if v.is_prerelease and not allow_pre:
-            continue
-        when = released(files)
-        newer.append((v, text, (now - when).days if when else 0, files))
+        newer.append((v, text, (now - when).days if when else 0))
     newer.sort()
     if not newer and not security:
         return None
@@ -317,14 +555,22 @@ def assess(name, installed, meta, min_days, abi, plat, caps, now, security=None)
     notes = []
 
     # what holds versions down, rather than which one is newest
-    wheel_needed = has_wheel(releases.get(installed, []), abi, plat)
     cappers = caps.get(normalize(name), [])
+    asked = {}
+
+    def wheel_needed():   # the installed version came as a wheel: so must its upgrade
+        if "needed" not in asked:
+            asked["needed"] = has_wheel(source.files(installed), abi, plat)
+        return asked["needed"]
 
     def blockers(text):
         return [c for c in cappers if not c[2].contains(text, prereleases=True)]
 
+    def fits(item):
+        return has_wheel(source.files(item[1]), abi, plat) or not wheel_needed()
+
     def installable(item):
-        return (not wheel_needed or has_wheel(item[3], abi, plat)) and not blockers(item[1])
+        return not blockers(item[1]) and source.live(item[1]) and fits(item)
 
     if security:
         row["state"], row["to"] = "security", security["to"]
@@ -334,35 +580,40 @@ def assess(name, installed, meta, min_days, abi, plat, caps, now, security=None)
         elif security["clean"] is False:
             notes.append("not clean yet: has advisories of its own")
         target = next((n for n in newer if n[1] == security["to"]), None)
+        if target is None and security["to"] and source.partial:
+            notes.append(f"{security['to']} is older than the last {FEED_SIZE} releases: not looked at")
         if target:
             row["days"] = target[2]
-            if wheel_needed and not has_wheel(target[3], abi, plat):
+            if not fits(target):
                 notes.append(f"no {abi} wheel")
         if security["to"] and blockers(security["to"]):
             notes.append(cap_text(blockers(security["to"])))
         if target and installable(target):
-            row["hashes"] = wheel_hashes(target[3], abi, plat)
+            row["hashes"] = wheel_hashes(source.files(target[1]), abi, plat)
         row["note"] = ", ".join(notes)
         return row
 
     aged = [n for n in newer if n[2] >= min_days]
-    good = [n for n in aged if installable(n)]
-    newest = newer[-1]
-    if good:
-        best = good[-1]
-        row.update(state="ready", to=best[1], days=best[2], hashes=wheel_hashes(best[3], abi, plat))
-        if best is not aged[-1]:
-            held = aged[-1]
+    best = next((n for n in reversed(aged) if installable(n)), None)
+    later = [n for n in aged if best is None or n[0] > best[0]]
+    held = next((n for n in reversed(later) if source.live(n[1])), None)   # a yanked release holds nothing
+    newest = next((n for n in reversed(newer) if n[2] >= min_days or source.live(n[1])), newer[-1])
+    if best:
+        row.update(state="ready", to=best[1], days=best[2], hashes=wheel_hashes(source.files(best[1]), abi, plat))
+        if held:
             notes.append(f"{held[1]} held: " + (cap_text(blockers(held[1])) if blockers(held[1]) else f"no {abi} wheel"))
         if newest is not best and newest[2] < min_days:
             notes.append(f"{newest[1]} too new: {newest[2]}d")
-    elif aged:
-        held = aged[-1]
+    elif held:
         row.update(state="held", to=held[1], days=held[2])
         notes.append(cap_text(blockers(held[1])) if blockers(held[1]) else f"no {abi} wheel")
-    else:
+    elif newest[2] < min_days:
         row.update(state="too new", to=newest[1], days=newest[2])
         notes.append(f"{min_days - newest[2]}d to go")
+    else:
+        return None   # every newer release is yanked
+    if best is None and source.partial:   # an older release may install: it is past the feed
+        notes.append(f"{FEED_SIZE}+ releases since {installed}, older ones not looked at")
     row["note"] = ", ".join(notes)
     return row
 
@@ -385,29 +636,46 @@ def outdated(pins, min_days=44, abi=None, requires=None, now=None):
     plat = platform_tag()
     now = now or datetime.now(timezone.utc)
     pins = sorted(set(pins), key=lambda p: p[0].lower())
-    with ThreadPoolExecutor(JOBS) as pool:
-        metas = list(pool.map(lambda p: _get(f"{PYPI}/{p[0]}/json"), pins))
-        if requires is None:
-            infos = pool.map(lambda p: _get(f"{PYPI}/{p[0]}/{p[1]}/json"), pins)
-            requires = {p: ((i or {}).get("info") or {}).get("requires_dist") or [] for p, i in zip(pins, infos)}
+    global _deadline
+    _deadline = time.monotonic() + FETCH_LIMIT
+    del _unanswered[:]
+    _pages.clear()
+    _store_load()
+    _count.update(done=0, total=len(pins), shown=time.monotonic())
+    sources = utils.parallel_map(lambda p: project(*p), pins, JOBS)
+    if requires is None:
+        infos = utils.parallel_map(lambda p: _version_page(*p), pins, JOBS)
+        requires = {p: ((i or {}).get("info") or {}).get("requires_dist") or [] for p, i in zip(pins, infos)}
     caps = survey(requires, marker_environment(abi))
     advisories = audit.audit(pins)
     fixes = audit.upgrades(advisories)
-    rows, missing = [], 0
-    for (name, version), meta in zip(pins, metas):
-        if meta is None:
-            missing += 1
-            continue
+
+    def one(item):
+        (name, version), source = item
         security = None
         if name in fixes:
             ids = [r["id"] for r in advisories if r["package"] == name]
             ids = ", ".join(ids) if len(ids) <= 3 else f"{len(ids)} advisories"
             security = dict(fixes[name], ids=f"{fixes[name]['severity'] or '?'}: {ids}")
             security["rank"] = audit.rank(fixes[name]["severity"])
-        row = assess(name, version, meta, min_days, abi, plat, caps, now, security)
+        row = assess(name, version, source, min_days, abi, plat, caps, now, security)
         if row:
             row["rank"] = security["rank"] if security else 0
-            rows.append(row)
+        return row
+
+    found = [(pin, source) for pin, source in zip(pins, sources) if source is not None]
+    rows = [row for row in utils.parallel_map(one, found, JOBS) if row]   # candidates' files are asked here
+    _deadline = None
+    if _count["done"] and sys.stderr.isatty():
+        sys.stderr.write("\r" + " " * 60 + "\r")   # the progress line goes, the report stays
+    _count["total"] = 0
+    _store_save()
+    silent = {name for name, _ in pins if any(f"/{name}/" in url for url in _unanswered)}
+    if _unanswered:
+        names = sorted(silent)
+        print(f"# {len(names)} packages left out or partly read, PyPI did not answer within {FETCH_LIMIT}s:"
+              f" {', '.join(names[:10])}{' ...' if len(names) > 10 else ''}", file=sys.stderr)
+    missing = sum(1 for (name, _), source in zip(pins, sources) if source is None and name not in silent)
     rows.sort(key=order)
     return rows, missing
 
