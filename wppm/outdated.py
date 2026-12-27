@@ -19,8 +19,10 @@ import os
 import re
 import sys
 import sysconfig
+import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -178,31 +180,86 @@ def _fetch(url, attempts=3, etag=None, seen=None):
     ETag goes in `seen`. Past the round's deadline nothing more is asked; what
     did not answer is listed.
     """
-    headers = {"Accept-Encoding": "gzip"}
+    headers = {"Accept-Encoding": "gzip", "User-Agent": "wppm"}
     if etag:
         headers["If-None-Match"] = etag
-    request = urllib.request.Request(url, headers=headers)
     for attempt in range(attempts):
         if _deadline is not None and time.monotonic() > _deadline:
             break
         try:
-            with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
-                body = response.read()
+            status, body, tag = _once(url, headers)
+            if status == 200:
+                _progress()
                 if seen is not None:
-                    seen["etag"] = response.headers.get("ETag")
-            return gzip.decompress(body) if body[:2] == b"\x1f\x8b" else body
-        except urllib.error.HTTPError as exc:
-            if exc.code == 304:
+                    seen["etag"] = tag
+                return gzip.decompress(body) if body[:2] == b"\x1f\x8b" else body
+            if status == 304:
+                _progress()
                 return NOT_MODIFIED
-            if exc.code == 404:
+            if status == 404:
+                _progress()
                 return None
-            if exc.code == 429 and attempt == 0:
+            if status == 429 and attempt == 0:
                 print(f"# PyPI asks to slow down (429) on {url}", file=sys.stderr)
-        except (OSError, EOFError):
-            pass
+        except (OSError, EOFError, http_client_errors()):
+            _local.__dict__.pop("pypi", None)   # a broken connection: the next try opens a new one
         time.sleep(1 + attempt)
     _unanswered.append(url)
     return None
+
+
+# One kept-alive connection to pypi.org per worker thread: a fresh HTTPS
+# connection per request spends most of its time on the TLS handshake (20 feeds:
+# 6.3 s one connection each, 1.2 s on one kept open). Kinder to PyPI too.
+# Pyodide has no sockets: there urllib goes through the browser, which keeps
+# its own connections.
+_local = threading.local()
+PYPI_HOST = "pypi.org"
+
+
+def http_client_errors():
+    import http.client
+    return http.client.HTTPException
+
+
+def _once(url, headers, redirects=3):
+    """(status, body, ETag) of one GET."""
+    prefix = f"https://{PYPI_HOST}/"
+    if url.startswith(prefix) and sys.platform != "emscripten":
+        import http.client
+        for _ in range(redirects + 1):
+            conn = getattr(_local, "pypi", None)
+            if conn is None:
+                conn = _local.pypi = http.client.HTTPSConnection(PYPI_HOST, timeout=TIMEOUT)
+            conn.request("GET", url[len(prefix) - 1:], headers=headers)
+            response = conn.getresponse()
+            body = response.read()
+            if response.status in (301, 302, 307, 308) and response.getheader("Location"):
+                url = urllib.parse.urljoin(url, response.getheader("Location"))
+                continue
+            return response.status, body, response.getheader("ETag")
+        return 310, b"", None
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=TIMEOUT) as response:
+            return 200, response.read(), getattr(response, "headers", {}).get("ETag")
+    except urllib.error.HTTPError as exc:
+        return exc.code, b"", None
+
+
+# A cold run asks PyPI some 800 times: a newcomer should see it moving.
+_count = {"done": 0, "total": 0, "shown": 0.0}
+_count_lock = threading.Lock()
+
+
+def _progress():
+    with _count_lock:
+        _count["done"] += 1
+        now = time.monotonic()
+        if not _count["total"] or now - _count["shown"] < 0.5 or not sys.stderr.isatty():
+            return
+        _count["shown"] = now
+        sys.stderr.write(f"\r# PyPI: {_count['done']} answers, {_count['total']} packages ... ")
+        sys.stderr.flush()
 
 
 def _get(url, attempts=3):
@@ -608,6 +665,7 @@ def outdated(pins, min_days=44, abi=None, requires=None, now=None):
     del _unanswered[:]
     _pages.clear()
     _store_load()
+    _count.update(done=0, total=len(pins), shown=time.monotonic())
     sources = utils.parallel_map(lambda p: project(*p), pins, JOBS)
     if requires is None:
         infos = utils.parallel_map(lambda p: _version_page(*p), pins, JOBS)
@@ -632,6 +690,9 @@ def outdated(pins, min_days=44, abi=None, requires=None, now=None):
     found = [(pin, source) for pin, source in zip(pins, sources) if source is not None]
     rows = [row for row in utils.parallel_map(one, found, JOBS) if row]   # candidates' files are asked here
     _deadline = None
+    if _count["done"] and sys.stderr.isatty():
+        sys.stderr.write("\r" + " " * 60 + "\r")   # the progress line goes, the report stays
+    _count["total"] = 0
     _store_save()
     silent = {name for name, _ in pins if any(f"/{name}/" in url for url in _unanswered)}
     if _unanswered:
