@@ -279,19 +279,19 @@ def _get(url, attempts=3):
 PYPI_CACHE = CACHE.parent / "pypi.json"
 FEED_FRESH = 900          # PyPI's own max-age
 PAGE_FRESH = 24 * 3600
-_store = {"feeds": {}, "versions": {}, "pages": {}}
+_store = {"feeds": {}, "versions": {}}
 
 
 def _store_load():
     global _store
     try:
         _store = json.loads(PYPI_CACHE.read_text(encoding="utf-8"))
-        for part in ("feeds", "versions", "pages"):
+        for part in ("feeds", "versions"):
             _store.setdefault(part, {})
     except Exception:   # missing or unreadable: start afresh
-        _store = {"feeds": {}, "versions": {}, "pages": {}}
+        _store = {"feeds": {}, "versions": {}}
     now = time.time()   # forget what is too old to be used again
-    for part, fresh in (("versions", PAGE_FRESH), ("pages", PAGE_FRESH)):
+    for part, fresh in (("versions", PAGE_FRESH),):
         _store[part] = {k: v for k, v in _store[part].items() if now - v.get("at", 0) < fresh}
 
 
@@ -315,8 +315,9 @@ def _slim(files):
 # FEED_SIZE releases with their dates, ~15 KB whatever the history -- and asks
 # for one release's files only when it is a candidate. When the installed
 # version is older than the whole feed, the feed still holds the newest
-# releases, which is where the answer is: the page is read only when none of
-# them installs (on bd315 buslim: 3 of 532 packages reach past the feed).
+# releases, which is where the answer usually is; older ones are not looked
+# at, and the row says so. The project page is never read: it alone took 31 s
+# for hypothesis, and it grows with every release.
 FEED = "https://pypi.org/rss/project"
 FEED_SIZE = 40
 
@@ -363,14 +364,6 @@ class Releases:
         self.name, self.entries, self._files = name, entries, dict(files or {})
         self.partial = partial   # the feed does not reach back to the installed version
 
-    def whole(self):
-        """The project page instead: every release. Asked only when the feed's part cannot answer."""
-        page = _page(self.name)
-        if page is None:
-            self.partial = False   # no better to be had: answer from the feed
-            return self
-        return Releases.from_page(self.name, page)
-
     @classmethod
     def from_page(cls, name, meta):
         """From a project page: every release, files included, nothing more to ask."""
@@ -413,30 +406,13 @@ def _version_page(name, text):
     return _pages[key]
 
 
-def _page(name):
-    """A whole project page, slimmed and kept: the rare package that reaches past its feed."""
-    key = normalize(name)
-    kept = _store["pages"].get(key)
-    if kept:
-        return kept
-    page = _get(f"{PYPI}/{name}/json")
-    if page is None:
-        return None
-    kept = {"at": time.time(), "releases": {text: _slim(files) for text, files in (page.get("releases") or {}).items()}}
-    _store["pages"][key] = kept
-    return kept
-
-
 def project(name, installed):
-    """Releases of `name`, from the feed when it reaches back to `installed`, else from the page."""
+    """Releases of `name` from its feed, None when PyPI has no such project (or did not answer)."""
     entries = _feed(name)
-    if entries:
-        reaches = len(entries) < FEED_SIZE or any(text == installed for text, _ in entries)
-        return Releases(name, entries, partial=not reaches)
-    if entries is None and any(f"/{name}/" in url for url in _unanswered):
-        return None   # no answer: said apart, not taken for 'not on PyPI'
-    page = _page(name)
-    return Releases.from_page(name, page) if page is not None else None
+    if not entries:
+        return None
+    reaches = len(entries) < FEED_SIZE or any(text == installed for text, _ in entries)
+    return Releases(name, entries, partial=not reaches)
 
 
 def target_abi(target=None):
@@ -604,8 +580,8 @@ def assess(name, installed, meta, min_days, abi, plat, caps, now, security=None)
         elif security["clean"] is False:
             notes.append("not clean yet: has advisories of its own")
         target = next((n for n in newer if n[1] == security["to"]), None)
-        if target is None and security["to"] and source.partial:   # the fix is older than the feed
-            return assess(name, installed, source.whole(), min_days, abi, plat, caps, now, security)
+        if target is None and security["to"] and source.partial:
+            notes.append(f"{security['to']} is older than the last {FEED_SIZE} releases: not looked at")
         if target:
             row["days"] = target[2]
             if not fits(target):
@@ -619,8 +595,6 @@ def assess(name, installed, meta, min_days, abi, plat, caps, now, security=None)
 
     aged = [n for n in newer if n[2] >= min_days]
     best = next((n for n in reversed(aged) if installable(n)), None)
-    if best is None and source.partial:   # perhaps an older release installs: they are on the page
-        return assess(name, installed, source.whole(), min_days, abi, plat, caps, now, security)
     later = [n for n in aged if best is None or n[0] > best[0]]
     held = next((n for n in reversed(later) if source.live(n[1])), None)   # a yanked release holds nothing
     newest = next((n for n in reversed(newer) if n[2] >= min_days or source.live(n[1])), newer[-1])
@@ -638,6 +612,8 @@ def assess(name, installed, meta, min_days, abi, plat, caps, now, security=None)
         notes.append(f"{min_days - newest[2]}d to go")
     else:
         return None   # every newer release is yanked
+    if best is None and source.partial:   # an older release may install: it is past the feed
+        notes.append(f"{FEED_SIZE}+ releases since {installed}, older ones not looked at")
     row["note"] = ", ".join(notes)
     return row
 

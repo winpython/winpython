@@ -301,15 +301,11 @@ def test_feed_asks_files_only_as_far_as_needed():
     assert "1.1" not in asked   # older than the answer: never looked at
 
 
-def test_partial_feed_reads_the_page_only_when_nothing_in_it_installs():
+def test_partial_feed_says_what_it_did_not_look_at():
     when = lambda days: NOW - timedelta(days=days)
-    page = {"releases": {"1.0": files(300, "a-1.0-cp315-cp315-win_amd64.whl"),
-                         "1.1": files(200, "a-1.1-cp315-cp315-win_amd64.whl"),
-                         "2.0": files(60, "a-2.0-cp39-abi3-linux_x86_64.whl")}}
-    src = _feed_source([("2.0", when(60))], {"1.0": page["releases"]["1.0"], "2.0": page["releases"]["2.0"]},
-                       partial=True, page=page)
+    src = _feed_source([("2.1", when(5)), ("2.0", when(20))], {"1.0": files(300, "a-1.0-py3-none-any.whl")}, partial=True)
     row = outdated.assess("a", "1.0", src, 44, "cp315", "win_amd64", {}, NOW)
-    assert (row["state"], row["to"]) == ("ready", "1.1")
+    assert row["state"] == "too new" and "40+ releases since 1.0, older ones not looked at" in row["note"]
 
 
 def test_feed_kept_and_asked_again_conditionally(monkeypatch):
@@ -323,7 +319,7 @@ def test_feed_kept_and_asked_again_conditionally(monkeypatch):
         seen["etag"] = '"e1"'
         return feed
     monkeypatch.setattr(outdated, "_fetch", fetch)
-    monkeypatch.setattr(outdated, "_store", {"feeds": {}, "versions": {}, "pages": {}})
+    monkeypatch.setattr(outdated, "_store", {"feeds": {}, "versions": {}})
     first = outdated._feed("a")
     assert [t for t, _ in first] == ["1.1", "1.0"]
     assert outdated._feed("a") == first and asked == [None]          # fresh: not asked at all
