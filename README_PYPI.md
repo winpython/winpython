@@ -226,6 +226,21 @@ mako 1.3.12 -> 1.4.2  MODERATE  GHSA-5639-2j2p-m4mx
 nbconvert 7.17.1 -> 7.17.2  HIGH  GHSA-pjvx-prjx-h659
 ```
 
+A flaw matters through the packages you chose. `-tl` reads the advisories from
+the top-level packages down, one line each. When a package's requirement still
+excludes the fix, it names the first release of that package that allows it
+(asked of PyPI):
+
+```console
+$ wppm -sa -tl
+flit 4.2.0  HIGH  docutils 0.22.4 -> 0.23.1
+spyder 6.1.9  HIGH  docutils 0.22.4 -> 0.23.1 needs sphinx 9.2.0
+twine 7.0.0  HIGH  docutils 0.22.4 -> 0.23.1
+```
+
+`-sa -tl -v` shows every branch down to the flaw. It needs an installed
+environment: a requirements file carries no dependency graph.
+
 `-v` adds each advisory's summary, `-j` gives JSON. The exit code is 1 when anything is
 found, so it can gate a build. It needs network access.
 

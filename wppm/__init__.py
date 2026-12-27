@@ -46,20 +46,27 @@ def tree(package=".", extra="", depth=99, up=False, json=False, target=None):
     print(walk(package, extra, depth, format="json" if json else "text", top_level=package == "."))
 
 
-def review(security_only=False, days=44, downloads=False, verbose=False, target=None):
+def review(security_only=False, days=44, downloads=False, verbose=False, top_level=False, target=None):
     """Print what is worth upgrading in this environment, security first, worst severity first.
 
     One call for a notebook or JupyterLite: `import wppm; wppm.review()` is `wppm -o`,
     `wppm.review(security_only=True)` is `wppm -sa`. `days` is how long a release
     must have stood, `downloads` adds the ClickPy counts (-dl), `verbose` lists each
-    advisory (-sa -v). No subprocess; needs network. `target` is another Python.
+    advisory (-sa -v). With security_only, `top_level` is `-sa -tl`: one line per
+    package somebody chose, with what it carries; with `verbose`, every branch.
+    No subprocess; needs network. `target` is another Python.
     """
     from . import audit, outdated, piptree
     pip = piptree.PipData(target)
     pins = [(key, dist["version"]) for key, dist in pip.distro.items()]
     if security_only:
         rows = audit.audit(pins)
-        lines = audit.report(rows, audit.upgrades(rows), verbose)
+        upgrades = audit.upgrades(rows)
+        if top_level:
+            forest = audit.exposure(pip.exposed(upgrades), rows, upgrades)
+            lines = pip._format_tree(forest, 4, "text").splitlines() if verbose else audit.exposure_lines(forest)
+        else:
+            lines = audit.report(rows, upgrades, verbose)
         lines.append(f"# {len(pins)} packages checked, {len(rows)} advisories in {len({r['package'] for r in rows})} packages")
     else:
         requires = {(key, dist["version"]): dist["requires_raw"] for key, dist in pip.distro.items()}

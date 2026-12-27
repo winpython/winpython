@@ -415,6 +415,24 @@ class PipData:
         return [key for key in (self.split_requirement(text)[0] for text in self.top_level()["kept"])
                 if key in self.distro]
 
+    def exposed(self, keys, depth: int = 99) -> List[Dict]:
+        """The top-level trees, pruned to the branches that reach a package of `keys`.
+
+        Read downward, as a user thinks: each root is a package somebody chose,
+        the leaves are the packages of `keys` it pulls in. A root of `keys` is
+        kept, with whatever of `keys` it pulls in too. Node dicts as down() makes.
+        """
+        keys = {self.normalize(k) for k in keys}
+
+        def prune(node):
+            node["depends"] = [child for child in node["depends"] if prune(child)]
+            return node["installed"] and (self.normalize(node["package"]) in keys or bool(node["depends"]))
+
+        forest = []
+        for root in sorted(self._roots(".", top_level=True)):
+            forest += [node for node in self._get_dependency_tree(root, "", "", depth) if prune(node)]
+        return forest
+
     def _node_text(self, node: Dict) -> str:
         """Render a tree node dict as its one-line text form."""
         if not node["installed"]:
