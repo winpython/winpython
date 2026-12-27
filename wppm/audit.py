@@ -179,14 +179,64 @@ def report(rows, upgrades, verbose=False):
     return lines
 
 
-def exposure(forest, rows, upgrades):
+PYPI = "https://pypi.org/pypi"
+
+
+def release_allowing(parent, installed, dependency, fix, limit=40):
+    """The first release of `parent` after `installed` whose requirement on `dependency` accepts `fix`.
+
+    That is the upgrade that unblocks a security fix: sphinx 9.1.0 asks
+    docutils<0.23, the docutils fix is 0.23.1, so the answer is the first
+    sphinx that allows it. A release that no longer needs `dependency` counts
+    too. Requirements gated on an extra are not looked at: the parent was not
+    installed for them. '' when no release up to `limit` allows it, or PyPI
+    does not answer. One PyPI query per release looked at, oldest first.
+    """
+    try:
+        from packaging.requirements import Requirement
+    except ImportError:
+        from pip._vendor.packaging.requirements import Requirement
+    try:
+        releases = _call(f"{PYPI}/{parent}/json").get("releases") or {}
+    except Exception:
+        return ""
+    mine, wanted = Version(installed), utils.normalize(dependency)
+    newer = []
+    for text, files in releases.items():
+        try:
+            version = Version(text)
+        except Exception:
+            continue
+        if version > mine and files and not all(f.get("yanked") for f in files) \
+                and (not version.is_prerelease or mine.is_prerelease):
+            newer.append(version)
+    for version in sorted(newer)[:limit]:
+        try:
+            requires = (_call(f"{PYPI}/{parent}/{version}/json").get("info") or {}).get("requires_dist") or []
+        except Exception:
+            return ""
+        specs = []
+        for text in requires:
+            try:
+                req = Requirement(text)
+            except Exception:
+                continue
+            if utils.normalize(req.name) == wanted and not (req.marker and "extra" in str(req.marker)):
+                specs.append(req.specifier)
+        if all(spec.contains(fix, prereleases=True) for spec in specs):
+            return str(version)
+    return ""
+
+
+def exposure(forest, rows, upgrades, unblock=release_allowing):
     """Mark the trees of piptree.PipData.exposed(): which package someone chose carries what.
 
-    Each affected node gets its severity, its fix and its advisories, and
-    "held by <parent>" when the requirement that pulls it in excludes the fix
-    (sphinx 9.1 asks docutils<0.23, the fix is 0.23.1): then the parent has to
-    move first. Each root gets the worst severity beneath it. Roots are put
-    worst first. Changes `forest` in place and returns it.
+    Each affected node gets its severity, its fix and its advisories. When the
+    requirement that pulls it in excludes the fix (sphinx 9.1.0 asks
+    docutils<0.23, the fix is 0.23.1), the parent has to move first: the node
+    then says which release of the parent allows the fix, found by `unblock`
+    (sphinx 9.2.0), or that none does yet. Each root gets the worst severity
+    beneath it. Roots are put worst first. Changes `forest` in place and returns it.
     """
     try:
         from packaging.specifiers import SpecifierSet
@@ -197,9 +247,18 @@ def exposure(forest, rows, upgrades):
     for row in rows:
         ids.setdefault(utils.normalize(row["package"]), []).append(row["id"])
 
+    answers = {}
+
+    def needs(parent, child, fix):
+        """'sphinx 9.2.0', or 'sphinx (no release allows it yet)'."""
+        asked = (utils.normalize(parent["package"]), parent["version"], utils.normalize(child), fix)
+        if asked not in answers:
+            answers[asked] = unblock(parent["package"], parent["version"], child, fix)
+        return f"{parent['package']} {answers[asked]}" if answers[asked] else f"{parent['package']} (no release allows it yet)"
+
     def mark(node, parent, carried):
         key = utils.normalize(node["package"])
-        levels = [mark(child, node["package"], carried) for child in node["depends"]]
+        levels = [mark(child, node, carried) for child in node["depends"]]
         if key in found:
             up, own = found[key], ids.get(key, [])
             note = f"{up['severity'] or '?'} -> {up['to'] or '?'}"
@@ -208,20 +267,21 @@ def exposure(forest, rows, upgrades):
                 held = bool(parent and up["to"] and spec and not SpecifierSet(spec).contains(up["to"], prereleases=True))
             except Exception:
                 held = False
+            move = needs(parent, node["package"], up["to"]) if held else ""
             if held:
-                note += f" (held by {parent}: {spec})"
+                note += f" (needs {move}: {spec} here)"
             note += "  " + (", ".join(own) if len(own) <= 3 else f"{len(own)} advisories")
             node["constraint"] = f"{node['constraint'] or ''}  {note}".strip()
-            node["advisory"] = {"severity": up["severity"], "to": up["to"], "held": held, "ids": own}
+            node["advisory"] = {"severity": up["severity"], "to": up["to"], "held": held, "needs": move, "ids": own}
             levels.append(up["severity"])
             seen = carried.setdefault(key, dict(node["advisory"], package=node["package"], version=node["version"], by=set()))
             if held:
-                seen["by"].add(parent)
+                seen["by"].add(move)
         return worst(levels)
 
     for root in forest:
         carried = {}
-        level = mark(root, "", carried)
+        level = mark(root, None, carried)
         root["severity"] = level
         root["carries"] = sorted((dict(c, by=sorted(c["by"])) for c in carried.values()),
                                  key=lambda c: (-rank(c["severity"]), c["package"].lower()))
@@ -234,13 +294,13 @@ def exposure(forest, rows, upgrades):
 def exposure_lines(forest):
     """One line per top-level package: its worst severity, then what it carries, worst first.
 
-    'spyder 6.1.9  HIGH  docutils 0.22.4 -> 0.23.1 held by sphinx'
+    'spyder 6.1.9  HIGH  docutils 0.22.4 -> 0.23.1 needs sphinx 9.2.0'
     """
     lines = []
     for root in forest:
         carried = "; ".join(("" if c["package"] == root["package"] else f"{c['package']} {c['version']} ")
                             + f"-> {c['to'] or '?'}"
-                            + (f" held by {', '.join(c['by'])}" if c["by"] else "")
+                            + (f" needs {', '.join(c['by'])}" if c["by"] else "")
                             + ("" if c["severity"] == root["severity"] else f" {c['severity'] or '?'}")
                             for c in root["carries"])
         lines.append(f"{root['package']} {root['version']}  {root['severity'] or '?'}  {carried}")

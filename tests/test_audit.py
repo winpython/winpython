@@ -93,8 +93,23 @@ def test_exposure_names_the_parent_that_holds_the_fix():
     rows = [{"package": "docutils", "id": "GHSA-d"}, {"package": "pypdf", "id": "GHSA-p"}]
     upgrades = {"docutils": {"version": "0.22.4", "to": "0.23.1", "clean": True, "severity": "HIGH"},
                 "pypdf": {"version": "6.21.4", "to": "7.2.0", "clean": True, "severity": "CRITICAL"}}
-    audit.exposure(forest, rows, upgrades)
+    asked = []
+    def unblock(parent, installed, dependency, fix):
+        asked.append((parent, installed, dependency, fix))
+        return "9.2.0"
+    audit.exposure(forest, rows, upgrades, unblock)
+    assert asked == [("sphinx", "9.1", "docutils", "0.23.1")]
     assert audit.exposure_lines(forest) == [
         "pypdf 6.21.4  CRITICAL  -> 7.2.0",
-        "spyder 6.1.9  HIGH  docutils 0.22.4 -> 0.23.1 held by sphinx",
+        "spyder 6.1.9  HIGH  docutils 0.22.4 -> 0.23.1 needs sphinx 9.2.0",
         "twine 7.0  HIGH  docutils 0.22.4 -> 0.23.1"]
+
+
+def test_release_allowing_takes_the_first_that_accepts_the_fix(monkeypatch):
+    answers = {"https://pypi.org/pypi/sphinx/json": {"releases": {"9.1.0": [{}], "9.1.1": [{}], "9.2.0": [{}],
+                                                                 "9.3.0": [{}], "9.3.0b1": [{}], "9.2.1": [{"yanked": True}]}},
+               "https://pypi.org/pypi/sphinx/9.1.1/json": {"info": {"requires_dist": ["docutils<0.23,>=0.21"]}},
+               "https://pypi.org/pypi/sphinx/9.2.0/json": {"info": {"requires_dist": [
+                   "docutils<0.24,>=0.21", "docutils<0.20; extra == 'old'"]}}}
+    monkeypatch.setattr(audit, "_call", lambda url, payload=None: answers[url])
+    assert audit.release_allowing("sphinx", "9.1.0", "docutils", "0.23.1") == "9.2.0"

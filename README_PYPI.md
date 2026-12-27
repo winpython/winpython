@@ -227,13 +227,14 @@ nbconvert 7.17.1 -> 7.17.2  HIGH  GHSA-pjvx-prjx-h659
 ```
 
 A flaw matters through the packages you chose. `-tl` reads the advisories from
-the top-level packages down, one line each, and names the package whose
-requirement still excludes the fix:
+the top-level packages down, one line each. When a package's requirement still
+excludes the fix, it names the first release of that package that allows it
+(asked of PyPI):
 
 ```console
 $ wppm -sa -tl
 flit 4.2.0  HIGH  docutils 0.22.4 -> 0.23.1
-spyder 6.1.9  HIGH  docutils 0.22.4 -> 0.23.1 held by sphinx
+spyder 6.1.9  HIGH  docutils 0.22.4 -> 0.23.1 needs sphinx 9.2.0
 twine 7.0.0  HIGH  docutils 0.22.4 -> 0.23.1
 ```
 
