@@ -26,7 +26,7 @@ SEVERITIES = ("LOW", "MODERATE", "HIGH", "CRITICAL")   # GitHub's scale, as osv.
 def _call(url, payload=None):
     data = json.dumps(payload).encode() if payload is not None else None
     request = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+    with utils.urlopen(request, timeout=TIMEOUT) as response:
         return json.load(response)
 
 

@@ -94,7 +94,7 @@ def _clickpy(query):
     for attempt in range(3):
         try:
             request = urllib.request.Request(CLICKPY, data=query.encode(), headers={"User-Agent": "wppm"})
-            with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+            with utils.urlopen(request, timeout=TIMEOUT) as response:
                 return response.read().decode(), None
         except urllib.error.HTTPError as exc:
             try:
@@ -211,7 +211,7 @@ def _fetch(url, attempts=3, etag=None, seen=None):
 # One kept-alive connection to pypi.org per worker thread: a fresh HTTPS
 # connection per request spends most of its time on the TLS handshake (20 feeds:
 # 6.3 s one connection each, 1.2 s on one kept open). Kinder to PyPI too.
-# Pyodide has no sockets: there urllib goes through the browser, which keeps
+# Pyodide has no sockets: there utils.urlopen asks the browser, which keeps
 # its own connections.
 _local = threading.local()
 PYPI_HOST = "pypi.org"
@@ -240,8 +240,8 @@ def _once(url, headers, redirects=3):
             return response.status, body, response.getheader("ETag")
         return 310, b"", None
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=TIMEOUT) as response:
-            return 200, response.read(), getattr(response, "headers", {}).get("ETag")
+        with utils.urlopen(urllib.request.Request(url, headers=headers), timeout=TIMEOUT) as response:
+            return getattr(response, "status", 200), response.read(), getattr(response, "headers", {}).get("ETag")
     except urllib.error.HTTPError as exc:
         return exc.code, b"", None
 
