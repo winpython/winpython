@@ -79,3 +79,22 @@ def test_parallel_map_without_threads(monkeypatch):
         raise RuntimeError("can't start new thread")
     monkeypatch.setattr(threading.Thread, "start", no_thread)
     assert utils.parallel_map(lambda x: x * 2, [1, 2, 3]) == [2, 4, 6]
+
+
+def _node(package, version, constraint="", depends=()):
+    return {"package": package, "extra": "", "version": version, "installed": True,
+            "constraint": constraint, "depends": list(depends)}
+
+
+def test_exposure_names_the_parent_that_holds_the_fix():
+    forest = [_node("twine", "7.0", "", [_node("readme-renderer", "46", ">=35", [_node("docutils", "0.22.4", ">=0.21.2")])]),
+              _node("spyder", "6.1.9", "", [_node("sphinx", "9.1", ">=7.2", [_node("docutils", "0.22.4", ">=0.21,<0.23")])]),
+              _node("pypdf", "6.21.4")]
+    rows = [{"package": "docutils", "id": "GHSA-d"}, {"package": "pypdf", "id": "GHSA-p"}]
+    upgrades = {"docutils": {"version": "0.22.4", "to": "0.23.1", "clean": True, "severity": "HIGH"},
+                "pypdf": {"version": "6.21.4", "to": "7.2.0", "clean": True, "severity": "CRITICAL"}}
+    audit.exposure(forest, rows, upgrades)
+    assert audit.exposure_lines(forest) == [
+        "pypdf 6.21.4  CRITICAL  -> 7.2.0",
+        "spyder 6.1.9  HIGH  docutils 0.22.4 -> 0.23.1 held by sphinx",
+        "twine 7.0  HIGH  docutils 0.22.4 -> 0.23.1"]

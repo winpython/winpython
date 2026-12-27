@@ -177,3 +177,71 @@ def report(rows, upgrades, verbose=False):
             lines += [f"    {r['id']} -> {r['fixed'] or '?'}  {r['severity'] or '?'}  {utils.sum_up(r['summary'], 90)}"
                       for r in own]
     return lines
+
+
+def exposure(forest, rows, upgrades):
+    """Mark the trees of piptree.PipData.exposed(): which package someone chose carries what.
+
+    Each affected node gets its severity, its fix and its advisories, and
+    "held by <parent>" when the requirement that pulls it in excludes the fix
+    (sphinx 9.1 asks docutils<0.23, the fix is 0.23.1): then the parent has to
+    move first. Each root gets the worst severity beneath it. Roots are put
+    worst first. Changes `forest` in place and returns it.
+    """
+    try:
+        from packaging.specifiers import SpecifierSet
+    except ImportError:
+        from pip._vendor.packaging.specifiers import SpecifierSet
+    found = {utils.normalize(name): up for name, up in upgrades.items()}
+    ids = {}
+    for row in rows:
+        ids.setdefault(utils.normalize(row["package"]), []).append(row["id"])
+
+    def mark(node, parent, carried):
+        key = utils.normalize(node["package"])
+        levels = [mark(child, node["package"], carried) for child in node["depends"]]
+        if key in found:
+            up, own = found[key], ids.get(key, [])
+            note = f"{up['severity'] or '?'} -> {up['to'] or '?'}"
+            spec = str(node["constraint"] or "").split(";")[0].strip(" ,")
+            try:
+                held = bool(parent and up["to"] and spec and not SpecifierSet(spec).contains(up["to"], prereleases=True))
+            except Exception:
+                held = False
+            if held:
+                note += f" (held by {parent}: {spec})"
+            note += "  " + (", ".join(own) if len(own) <= 3 else f"{len(own)} advisories")
+            node["constraint"] = f"{node['constraint'] or ''}  {note}".strip()
+            node["advisory"] = {"severity": up["severity"], "to": up["to"], "held": held, "ids": own}
+            levels.append(up["severity"])
+            seen = carried.setdefault(key, dict(node["advisory"], package=node["package"], version=node["version"], by=set()))
+            if held:
+                seen["by"].add(parent)
+        return worst(levels)
+
+    for root in forest:
+        carried = {}
+        level = mark(root, "", carried)
+        root["severity"] = level
+        root["carries"] = sorted((dict(c, by=sorted(c["by"])) for c in carried.values()),
+                                 key=lambda c: (-rank(c["severity"]), c["package"].lower()))
+        if "advisory" not in root:
+            root["constraint"] = f"{root['constraint'] or ''}  {level or '?'}".strip()
+    forest.sort(key=lambda root: (-rank(root["severity"]), root["package"].lower()))
+    return forest
+
+
+def exposure_lines(forest):
+    """One line per top-level package: its worst severity, then what it carries, worst first.
+
+    'spyder 6.1.9  HIGH  docutils 0.22.4 -> 0.23.1 held by sphinx'
+    """
+    lines = []
+    for root in forest:
+        carried = "; ".join(("" if c["package"] == root["package"] else f"{c['package']} {c['version']} ")
+                            + f"-> {c['to'] or '?'}"
+                            + (f" held by {', '.join(c['by'])}" if c["by"] else "")
+                            + ("" if c["severity"] == root["severity"] else f" {c['severity'] or '?'}")
+                            for c in root["carries"])
+        lines.append(f"{root['package']} {root['version']}  {root['severity'] or '?'}  {carried}")
+    return lines
