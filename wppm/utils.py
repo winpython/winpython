@@ -33,6 +33,57 @@ def parallel_map(fn, items, jobs=8):
         return list(pool.map(fn, items))
 
 
+class _Answer:
+    """What urlopen gives back, enough for read(), headers.get() and `with`."""
+    def __init__(self, status, body, headers):
+        self.status, self._body, self.headers = status, body, headers
+    def read(self):
+        return self._body
+    def __enter__(self):
+        return self
+    def __exit__(self, *exc):
+        return False
+
+
+# Headers a browser sets itself and refuses from a page.
+_BROWSER_HEADERS = {"accept-encoding", "user-agent", "connection", "host", "content-length"}
+
+
+def urlopen(request, timeout=30):
+    """urllib.request.urlopen; under Pyodide (JupyterLite), which has no sockets,
+    a synchronous XMLHttpRequest instead (the kernel runs in a web worker)."""
+    import urllib.request
+    if sys.platform != "emscripten":
+        return urllib.request.urlopen(request, timeout=timeout)
+    import io
+    import urllib.error
+    import js
+    if isinstance(request, str):
+        request = urllib.request.Request(request)
+    xhr = js.XMLHttpRequest.new()
+    xhr.open(request.get_method(), request.full_url, False)
+    xhr.responseType = "arraybuffer"
+    for name, value in request.header_items():
+        if name.lower() not in _BROWSER_HEADERS:
+            xhr.setRequestHeader(name, value)
+    try:
+        xhr.send(js.Uint8Array.new(list(request.data)) if request.data else None)
+    except Exception as exc:   # network or CORS refusal
+        raise OSError(f"{request.full_url}: {exc}") from None
+    body = bytes(js.Uint8Array.new(xhr.response).to_py()) if xhr.response else b""
+    import email.message
+    headers = email.message.Message()   # case-blind get(), as urllib's
+    for line in (xhr.getAllResponseHeaders() or "").splitlines():
+        name, _, value = line.partition(":")
+        if name.strip():
+            headers[name.strip()] = value.strip()
+    if xhr.status == 0:
+        raise OSError(f"{request.full_url}: no answer (network or CORS)")
+    if xhr.status >= 400:
+        raise urllib.error.HTTPError(request.full_url, xhr.status, xhr.statusText, headers, io.BytesIO(body))
+    return _Answer(xhr.status, body, headers)
+
+
 def get_install_root(path=None):
     """Return the root directory of the Python installation designated by *path*.
 
