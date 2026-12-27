@@ -257,3 +257,25 @@ def test_propose_without_a_hash_keeps_a_hashed_pin():
     assert taken == 0 and lines == HASHED
     lines, taken = outdated.propose(rows, ["numpy==2.5.3"])   # no hashes in the file: none needed
     assert (taken, lines) == (1, ["numpy==2.5.4"])
+
+
+def test_get_asks_gzip_and_takes_both(monkeypatch):
+    import gzip, io, json as js
+    from wppm import outdated as od
+    bodies = [gzip.compress(b'{"a": 1}'), b'{"a": 2}']   # gzipped, and already inflated (browser)
+    seen = []
+    def fake(request, timeout):
+        seen.append(request.get_header("Accept-encoding"))
+        return io.BytesIO(bodies.pop(0))
+    monkeypatch.setattr(od.urllib.request, "urlopen", fake)
+    assert od._get("https://x/a/json") == {"a": 1} and od._get("https://x/b/json") == {"a": 2}
+    assert seen == ["gzip", "gzip"]
+
+
+def test_get_past_the_deadline_asks_nothing(monkeypatch):
+    from wppm import outdated as od
+    monkeypatch.setattr(od, "_deadline", od.time.monotonic() - 1)
+    monkeypatch.setattr(od, "_unanswered", [])
+    monkeypatch.setattr(od.urllib.request, "urlopen", lambda *a, **k: 1 / 0)
+    assert od._get("https://pypi.org/pypi/regex/json") is None
+    assert od._unanswered == ["https://pypi.org/pypi/regex/json"]

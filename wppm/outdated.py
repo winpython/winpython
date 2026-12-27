@@ -13,6 +13,7 @@ Security fixes (osv.dev, as for -sa) are proposed whatever their age.
 PyPI's public JSON, no key. Having stood `min_days` is the stand-in for
 popularity; -dl measures it, from ClickPy, on request only.
 """
+import gzip
 import json
 import os
 import re
@@ -38,6 +39,11 @@ from . import audit, utils
 PYPI = "https://pypi.org/pypi"
 TIMEOUT = 30
 JOBS = 12
+# the whole PyPI round, not one request: past it, what has not answered is said
+# so and left out, rather than holding the report (2026-12: 370s, cancelled)
+FETCH_LIMIT = 180
+_deadline = None
+_unanswered = []
 # Downloads per version, only with -dl: ClickHouse's public ClickPy demo, no key,
 # fed by the PSF's PyPI download logs. A third party, so never called unasked.
 CLICKPY = "https://sql-clickhouse.clickhouse.com/?user=demo"
@@ -161,17 +167,30 @@ def compact(n):
 
 
 def _get(url, attempts=3):
-    """PyPI JSON, None for 404; retried, so a dropped connection is not 'no such package'."""
+    """PyPI JSON, None for 404; retried, so a dropped connection is not 'no such package'.
+
+    Asked gzipped: a project page lists every file ever released, 13 MB plain
+    for pydantic-core, 2 MB gzipped. The gzip magic is checked rather than the
+    header: a browser (JupyterLite) hands over the body already inflated. Past
+    the round's deadline nothing more is asked; what did not answer is listed.
+    """
+    request = urllib.request.Request(url, headers={"Accept-Encoding": "gzip"})
     for attempt in range(attempts):
+        if _deadline is not None and time.monotonic() > _deadline:
+            break
         try:
-            with urllib.request.urlopen(url, timeout=TIMEOUT) as response:
-                return json.load(response)
+            with urllib.request.urlopen(request, timeout=TIMEOUT) as response:
+                body = response.read()
+            return json.loads(gzip.decompress(body) if body[:2] == b"\x1f\x8b" else body)
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
                 return None
-        except (OSError, ValueError):
+            if exc.code == 429 and attempt == 0:
+                print(f"# PyPI asks to slow down (429) on {url}", file=sys.stderr)
+        except (OSError, ValueError, EOFError):
             pass
         time.sleep(1 + attempt)
+    _unanswered.append(url)
     return None
 
 
@@ -384,17 +403,26 @@ def outdated(pins, min_days=44, abi=None, requires=None, now=None):
     plat = platform_tag()
     now = now or datetime.now(timezone.utc)
     pins = sorted(set(pins), key=lambda p: p[0].lower())
+    global _deadline
+    _deadline = time.monotonic() + FETCH_LIMIT
+    del _unanswered[:]
     metas = utils.parallel_map(lambda p: _get(f"{PYPI}/{p[0]}/json"), pins, JOBS)
     if requires is None:
         infos = utils.parallel_map(lambda p: _get(f"{PYPI}/{p[0]}/{p[1]}/json"), pins, JOBS)
         requires = {p: ((i or {}).get("info") or {}).get("requires_dist") or [] for p, i in zip(pins, infos)}
+    _deadline = None
+    silent = {url.split("/")[-2] for url in _unanswered if url.endswith("/json")}   # .../<name>/json
+    if _unanswered:
+        names = sorted({url[len(PYPI) + 1:].split("/")[0] for url in _unanswered})
+        print(f"# {len(names)} packages left out, PyPI did not answer within {FETCH_LIMIT}s:"
+              f" {', '.join(names[:10])}{' ...' if len(names) > 10 else ''}", file=sys.stderr)
     caps = survey(requires, marker_environment(abi))
     advisories = audit.audit(pins)
     fixes = audit.upgrades(advisories)
     rows, missing = [], 0
     for (name, version), meta in zip(pins, metas):
         if meta is None:
-            missing += 1
+            missing += name not in silent
             continue
         security = None
         if name in fixes:
