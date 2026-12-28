@@ -78,3 +78,15 @@ def review(security_only=False, days=44, downloads=False, verbose=False, top_lev
         counts = "; ".join(f"{n} {s}" for s in outdated.HEADINGS if (n := sum(r["state"] == s for r in rows)))
         lines.append(f"# {len(pins)} packages checked for {abi}: {counts}" + (f", {missing} not on PyPI" if missing else ""))
     print("\n".join(lines))
+
+
+def lite(target=None):
+    """Which packages of this environment could install in JupyterLite, and what stops the others.
+
+    One call for a notebook or JupyterLite: `import wppm; wppm.lite()` draws the
+    environment as a map, `print(wppm.lite())` says it as text. "Could install" is
+    not "will run": threads, sockets or subprocess are not there in a browser.
+    No subprocess; needs network (PyPI, and Pyodide's package list). `target` is another Python.
+    """
+    from .browser import Lite
+    return Lite(target)
