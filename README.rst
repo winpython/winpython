@@ -21,6 +21,7 @@ It includes two main features:
 WinPython Package Manager (WPPM)
   a complementary tool to navigate provided packages, install packages from included Wheelhouse, or register WinPython. 
   pip is the recommanded way to add or remove packages otherwise
+  `Try wppm in your browser <https://jupyterlite.github.io/demo/repl/index.html?kernel=python&toolbar=1&code=%25pip%20install%20-q%20wppm%0Aimport%20wppm%0Awppm.tree%28%22.%22%2C%22.%22%29>`__, thanks to JupyterLite.
 		
 WinPython build toolchain (historic)
   generate_a_winpython_distropy_meta.bat with a toml file is the toolchain used to build a WinPython distribution from (almost) scratch.

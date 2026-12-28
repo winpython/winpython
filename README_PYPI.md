@@ -11,6 +11,10 @@ pip install wppm
 
 `wppm` needs Python 3.11 or newer.
 
+No Python at hand? [▶ Try wppm in your browser](https://jupyterlite.github.io/demo/repl/index.html?kernel=python&toolbar=1&code=%25pip%20install%20-q%20wppm%0Aimport%20wppm%0Awppm.tree%28%22.%22%2C%22.%22%29),
+thanks to [JupyterLite](https://jupyterlite.readthedocs.io/): nothing to install. Here it maps
+JupyterLite's own Python, extras included; `==?` marks what is missing.
+
 ## Global navigation commands
 
 **What packages are there?** package version and summary

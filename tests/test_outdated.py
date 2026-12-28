@@ -35,6 +35,31 @@ def test_wheel_fits():
     assert not fits("a-1.tar.gz", "cp315", "win_amd64")
 
 
+WASM = "pyemscripten_2026_0_wasm32"
+
+
+def test_platform_tag_in_pyodide(monkeypatch):
+    monkeypatch.setattr(outdated.sys, "platform", "emscripten")
+    monkeypatch.setattr(outdated.sysconfig, "get_config_var", {"PYODIDE_ABI_VERSION": "2026_0"}.get)
+    assert outdated.platform_tag() == WASM
+    monkeypatch.setattr(outdated.sysconfig, "get_config_var", {}.get)   # no ABI told: only pure wheels fit
+    assert outdated.wheel_fits("a-1-py3-none-any.whl", "cp314", outdated.platform_tag())
+    assert not outdated.wheel_fits(f"a-1-cp314-cp314-{WASM}.whl", "cp314", outdated.platform_tag())
+
+
+def test_browser_upgrade_always_needs_a_wheel():
+    # Pyodide ships its own build of 1.0: PyPI has no wasm wheel for it, which must not waive the need of one
+    meta = {"releases": {"1.0": files(300, "a-1.0-cp314-cp314-win_amd64.whl"),
+                         "1.1": files(100, f"a-1.1-cp314-cp314-{WASM}.whl"),
+                         "1.2": files(60, "a-1.2-cp314-cp314-win_amd64.whl", "a-1.2.tar.gz")}}
+    row = outdated.assess("a", "1.0", meta, 44, "cp314", WASM, {}, NOW)
+    assert (row["state"], row["to"]) == ("ready", "1.1")
+    assert "1.2 held: no cp314 wheel" in row["note"]
+    del meta["releases"]["1.1"]
+    row = outdated.assess("a", "1.0", meta, 44, "cp314", WASM, {}, NOW)
+    assert (row["state"], row["to"], row["note"]) == ("held", "1.2", "no cp314 wheel")
+
+
 def test_target_abi_from_dll(tmp_path):
     (tmp_path / "python3.dll").touch()
     (tmp_path / "python315t.dll").touch()

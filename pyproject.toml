@@ -24,6 +24,8 @@ classifiers=[
     'Programming Language :: Python :: 3',
     'Development Status :: 5 - Production/Stable',
     'Environment :: Console',
+    'Environment :: WebAssembly :: Emscripten',
+    'Framework :: Pyodide',
     'Intended Audience :: Developers',
     'Intended Audience :: System Administrators',
     'Topic :: Scientific/Engineering',

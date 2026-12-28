@@ -441,7 +441,9 @@ def marker_environment(abi):
 
 
 def platform_tag():
-    """The wheel platform to require, None off Windows (any platform then counts)."""
+    """The wheel platform to require on Windows and in Pyodide, None elsewhere (any platform then counts)."""
+    if sys.platform == "emscripten":   # PEP 783; with no ABI told, only pure wheels fit
+        return f"pyemscripten_{sysconfig.get_config_var('PYODIDE_ABI_VERSION') or 'unknown'}_wasm32"
     if sys.platform != "win32":
         return None
     return "win_arm64" if "arm" in sysconfig.get_platform().lower() else "win_amd64"
@@ -559,8 +561,8 @@ def assess(name, installed, meta, min_days, abi, plat, caps, now, security=None)
     asked = {}
 
     def wheel_needed():   # the installed version came as a wheel: so must its upgrade
-        if "needed" not in asked:
-            asked["needed"] = has_wheel(source.files(installed), abi, plat)
+        if "needed" not in asked:   # a browser builds nothing, and what Pyodide ships may have no wheel on PyPI
+            asked["needed"] = (plat or "").startswith("pyemscripten") or has_wheel(source.files(installed), abi, plat)
         return asked["needed"]
 
     def blockers(text):
