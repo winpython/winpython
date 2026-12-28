@@ -358,6 +358,8 @@ def main(test=False):
                         help="with -o, add last-week downloads of the current and proposed versions,\nasked from ClickPy (clickhouse.com, a third party): wppm -o -dl")
     parser.add_argument("-rq", "--requirements", action="store_true",
                         help="with -o, print the set with the security and ready proposals taken, as a requirements file\n(hashes too, if it had them): wppm requir.txt -o -rq > requir_new.txt")
+    parser.add_argument("--lite", nargs="?", const="", default=None, metavar="MAP",
+                        help="show which top-level packages could install in JupyterLite, and what stops the others,\nand draw it in MAP if given, a page (.html) or an image (.svg): wppm --lite, wppm --lite map.html")
     parser.add_argument("-j", "--json", dest="json", action="store_true", help="machine-readable JSON output (with -p, -r, -ls, -md, -tl): wppm -p pandas[.] -j")
     parser.add_argument("-t", dest="target", default=sys.prefix, help=f'path to target Python distribution (default: "{sys.prefix}")')
     parser.add_argument("-i", "--install", action="store_true", help="install a given package wheel or pylock file (use pip for more features)")
@@ -448,6 +450,20 @@ def main(test=False):
               + (f"; dl/wk = downloads of the last {outdated.DL_DAYS} days" if args.downloads and taken is None else "")
               + (f"; {taken} upgrades taken" if taken is not None else ""),
               file=sys.stderr)
+        sys.exit()
+    if args.lite is not None:
+        kind = Path(args.lite).suffix.lower()
+        if args.lite and kind not in (".html", ".htm", ".svg"):
+            parser.error(f"--lite draws in an .html or .svg file, not {args.lite!r}")
+        from . import browser
+        try:
+            lite = browser.Lite(targetpython)
+        except OSError as e:
+            sys.exit(f"--lite needs the package list of Pyodide, which did not come: {e}")
+        print(lite)
+        if args.lite:
+            Path(args.lite).write_text(lite.image() if kind == ".svg" else lite.page(), encoding="utf-8")
+            print(f"# map drawn in {args.lite}", file=sys.stderr)
         sys.exit()
     if args.pipdown or args.pipup:
         pip = piptree.PipData(targetpython, args.wheelsource)

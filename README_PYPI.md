@@ -161,6 +161,7 @@ top-level packages, like `wppm -tl -p`, and another what is worth upgrading:
 >>> import wppm
 >>> wppm.tree()                         # wppm.tree("pandas"), up=True, json=True
 >>> wppm.review()                       # wppm -o; review(security_only=True) is wppm -sa
+>>> wppm.lite()                         # what could move to JupyterLite: a map, or text with print()
 ```
 
 The same engine, step by step:
@@ -306,6 +307,28 @@ what changed and what waits:
 $ wppm requir.txt -o -rq > requir_new.txt
 # 469 packages checked for cp315t: 3 security; 102 ready; 15 held; 75 too new; 104 upgrades taken
 ```
+
+## Could it move to JupyterLite?
+
+`--lite` says which of the packages you chose could install in
+[JupyterLite](https://jupyterlite.readthedocs.io/), a Jupyter that runs in the browser, and what
+stops the others. Add a file name to get the same answer as a map: `.html` tells more when
+hovered, `.svg` is an image, to drop in a GitHub issue for instance.
+
+```console
+$ wppm --lite map.html
+# 24 of your 27 top-level packages could install in JupyterLite (Python 3.14.2)
+#    122 pure Python
+#     25 ships with Pyodide
+#      2 WebAssembly wheel on PyPI
+#      6 no wheel for a browser
+notebook  <- pyzmq, tornado, turbohtml
+numba  <- llvmlite, numba
+ruff  <- ruff
+# map drawn in map.html
+```
+
+"Could install" is not "will run": a browser has no threads, sockets or subprocess to offer.
 
 ## Environments you have not installed anything into
 
