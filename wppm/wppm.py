@@ -357,7 +357,7 @@ def main(test=False):
     parser.add_argument("-dl", "--downloads", action="store_true",
                         help="with -o, add last-week downloads of the current and proposed versions,\nasked from ClickPy (clickhouse.com, a third party): wppm -o -dl")
     parser.add_argument("-rq", "--requirements", action="store_true",
-                        help="with -o, print the set with the security and ready proposals taken, as a requirements file\n(hashes too, if it had them): wppm requir.txt -o -rq > requir_new.txt")
+                        help="with -o, print the set with the security and ready proposals taken, as a requirements file\n(hashes too, if it had them): wppm requir.txt -o -rq > requir_new.txt\nwith --lite, print a set that could install in JupyterLite, whole or for some packages: wppm plotly --lite -rq")
     parser.add_argument("--lite", nargs="?", const="", default=None, metavar="MAP",
                         help="show which top-level packages could install in JupyterLite, and what stops the others,\nand draw it in MAP if given, a page (.html) or an image (.svg): wppm --lite, wppm --lite map.html")
     parser.add_argument("-j", "--json", dest="json", action="store_true", help="machine-readable JSON output (with -p, -r, -ls, -md, -tl): wppm -p pandas[.] -j")
@@ -460,7 +460,10 @@ def main(test=False):
             lite = browser.Lite(targetpython)
         except OSError as e:
             sys.exit(f"--lite needs the package list of Pyodide, which did not come: {e}")
-        print(lite)
+        try:
+            print(lite.requirements([f for f in args.fname if f]) if args.requirements else lite)
+        except ValueError as e:
+            sys.exit(f"--lite -rq: {e}")
         if args.lite:
             Path(args.lite).write_text(lite.image() if kind == ".svg" else lite.page(), encoding="utf-8")
             print(f"# map drawn in {args.lite}", file=sys.stderr)

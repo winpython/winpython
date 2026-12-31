@@ -12,15 +12,21 @@ Colour says how each package reaches JupyterLite (Pyodide kernel):
     blocked  no wheel a browser can take
 No dependency, no JavaScript: one SVG string. Needs network.
 """
+import gzip
 import json
 import math
+from datetime import date
 from html import escape
 
+from packaging.requirements import InvalidRequirement, Requirement
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
+from packaging.version import InvalidVersion, Version
 
 from . import outdated, piptree, utils
 
 LOCK = "https://cdn.jsdelivr.net/npm/pyodide/pyodide-lock.json"   # of the latest Pyodide release
+# there before you install anything, with what they stand on: another version is refused
+KERNEL = {"comm", "ipykernel", "ipython", "jedi", "piplite", "pyodide-kernel", "widgetsnbextension"}
 COLORS = {"pure": "#5ec8f2", "pyodide": "#ffd75e", "pypi": "#ff9f45", "blocked": "#ff5470", "unknown": "#8b93a7"}
 SAYS = {"pure": "pure Python", "pyodide": "ships with Pyodide", "pypi": "WebAssembly wheel on PyPI",
         "blocked": "no wheel for a browser", "unknown": "no answer from PyPI"}
@@ -28,8 +34,9 @@ SAYS = {"pure": "pure Python", "pyodide": "ships with Pyodide", "pypi": "WebAsse
 
 def _json(url, accept="application/json"):
     import urllib.request
-    with utils.urlopen(urllib.request.Request(url, headers={"Accept": accept})) as answer:
-        return json.loads(answer.read())
+    with utils.urlopen(urllib.request.Request(url, headers={"Accept": accept, "Accept-Encoding": "gzip"})) as answer:
+        body = answer.read()   # a browser hands it over already unzipped
+    return json.loads(gzip.decompress(body) if body[:2] == b"\x1f\x8b" else body)
 
 
 def _python_ok(spec, python):
@@ -39,20 +46,29 @@ def _python_ok(spec, python):
         return True
 
 
+def _version(text):
+    try:
+        return Version(text)
+    except InvalidVersion:
+        return None
+
+
 def route(name, python, abi, plat):
-    """How a package Pyodide does not ship reaches the browser: pypi, pure, blocked, or unknown."""
+    """How a package reaches the browser from PyPI (pypi, pure, blocked, or unknown), and its versions that can."""
     try:
         files = _json(f"https://pypi.org/simple/{name}/", "application/vnd.pypi.simple.v1+json")["files"]
     except OSError:   # not on PyPI, or no network
-        return "unknown"
+        return "unknown", set()
     # one year up to the newest file: a pure wheel of ten years ago says nothing about today's releases
     newest = max((f.get("upload-time") or "" for f in files), default="")
     since = f"{int(newest[:4]) - 1}{newest[4:]}" if newest else ""
-    wheels = [f["filename"] for f in files if not f.get("yanked") and (f.get("upload-time") or "") >= since
-              and _python_ok(f.get("requires-python"), python) and outdated.wheel_fits(f["filename"], abi, plat)]
+    fit = [f for f in files if not f.get("yanked") and _python_ok(f.get("requires-python"), python)
+           and outdated.wheel_fits(f["filename"], abi, plat)]
+    versions = {_version(f["filename"].split("-")[1]) for f in fit} - {None}
+    wheels = [f["filename"] for f in fit if (f.get("upload-time") or "") >= since]
     if any(plat in w for w in wheels):
-        return "pypi"
-    return "pure" if wheels else "blocked"
+        return "pypi", versions
+    return ("pure" if wheels else "blocked"), versions
 
 
 class Lite:
@@ -72,21 +88,30 @@ class Lite:
                                platform_machine="wasm32", python_version=minor, python_full_version=python)
         pip._marker_evals.clear()
         shipped = {}
+        self.ships = {}   # name -> version in Pyodide
         for package in lock["packages"].values():
             key = pip.normalize(package["name"])
+            self.ships[key] = package["version"]
             shipped[key] = "pyodide" if "wasm32" in package["file_name"] else "pure"
             if key in pip.distro and shipped[key] == "pyodide":   # its build has its own needs: polars, no polars-runtime
                 asked = {pip.normalize(d) for d in package["depends"]}
                 pip.distro[key]["requires_dist"] = [r for r in pip.distro[key]["requires_dist"] if r["req_key"] in asked]
 
         reach = {k: pip.dependency_closure(k) for k in pip.distro}
+        # not the needs of the real ipykernel (tornado, pyzmq): JupyterLite has its own
+        self.there = KERNEL.union(*(reach.get(k, ()) for k in ("comm", "ipython", "jedi")))
         keys = sorted(set(self.roots).union(*(reach[r] for r in self.roots)))
         self.reach = {k: reach[k] for k in keys}
         self.names = {k: pip.distro[k]["name"] for k in keys}
         self.version = {k: pip.distro[k]["version"] for k in keys}
         ask = [k for k in keys if k not in shipped]
         self.status = {k: shipped.get(k) for k in keys}
-        self.status.update(zip(ask, utils.parallel_map(lambda k: route(k, python, abi, plat), ask, 12)))
+        self._route = lambda k: route(k, python, abi, plat)
+        answers = dict(zip(ask, utils.parallel_map(self._route, ask, 12)))
+        self.status.update({k: state for k, (state, _) in answers.items()})
+        self.versions = {k: versions for k, (_, versions) in answers.items()}   # those a browser can take
+        self._environment = {**pip.environment, "extra": ""}
+        self._requires = {k: pip.distro[k]["requires_raw"] for k in keys}
         self.needs = {k: {r["req_key"] for r in pip.distro[k]["requires_dist"]} & reach[k] for k in keys}
         self.users = {k: sum(k in self.reach[other] for other in keys) for k in keys}
         # unknown stops too: better a package too few than a promise not checked
@@ -106,6 +131,90 @@ class Lite:
         return "\n".join(out)
 
     __repr__ = __str__
+
+    def _asks(self, key):
+        """What the installed version of `key` asks in a browser: [(name, normalized name, specifier)]."""
+        out = []
+        for text in self._requires[key]:
+            try:
+                req = Requirement(text)
+            except InvalidRequirement:
+                continue
+            if not req.marker or req.marker.evaluate(self._environment):
+                out.append((req.name, piptree.PipData.normalize(req.name), req.specifier))
+        return out
+
+    def requirements(self, only=()):
+        """A complete set for JupyterLite's `%pip install --no-deps -r`: `only` these packages, or all top-level ones.
+
+        Complete, because the installer there takes the newest of each dependency as it meets it
+        and never goes back: a cap met later stops it. Versions are the installed ones where a browser
+        can take them, else the newest that suits the others. Pyodide's packages come at Pyodide's version.
+        """
+        wanted = [piptree.PipData.normalize(name) for name in only] or self.roots
+        if absent := [name for name in wanted if name not in self.names]:
+            raise ValueError(f"not installed here: {', '.join(absent)}")
+        chosen = set().union(*({r} | self.reach[r] for r in wanted if not self.stopped[r]))
+        own = sorted(k for k in chosen if k not in self.ships and k not in self.there)
+        asks = {k: self._asks(k) for k in own}
+        caps = {}
+        for k in own:
+            for _, key, spec in asks[k]:
+                caps[key] = caps.get(key, SpecifierSet()) & spec
+        # Pyodide's version does not do, or not installed here: PyPI may have one
+        ask = [k for k in caps if k not in self.there and k not in self.versions
+               and not (k in self.ships and caps[k].contains(self.ships[k], prereleases=True))]
+        versions_of = {**self.versions, **{k: v for k, (_, v) in zip(ask, utils.parallel_map(self._route, ask, 12))}}
+        lines, clash = {}, {}
+
+        def pin(key, versions):
+            """The installed version, else the newest one that suits everybody, else none."""
+            mine, cap = _version(self.version.get(key, "")), caps.get(key, SpecifierSet())
+            return mine if mine in versions else max(cap.filter(versions), default=None)
+
+        for key in set(own) | set(caps):
+            name = self.names.get(key, key)
+            if key in self.there and key not in self.ships:
+                lines[key] = (name, "comes with JupyterLite")
+            elif key in self.ships:
+                ships, mine = self.ships[key], self.version.get(key)
+                lines[key] = (name, f"Pyodide ships {ships}" + (f", you have {mine}" if mine not in (ships, None) else ""))
+                short = [(k, spec) for k in own for _, asked, spec in asks[k]
+                         if asked == key and not spec.contains(ships, prereleases=True)]
+                if short:
+                    version = None if key in self.there else pin(key, versions_of[key])
+                    if version:
+                        lines[key] = (f"{name}=={version}", f"Pyodide ships {ships}, too far for {self.names[short[0][0]]}")
+                    else:
+                        clash.update({k: f"{self.names[k]} needs {name}{spec}, Pyodide ships {ships}" for k, spec in short})
+            else:
+                version = pin(key, versions_of[key])
+                if version:
+                    mine = self.version.get(key)
+                    why = "" if version == _version(mine or "") else f"{mine} has no wheel for a browser" if mine else "asked in a browser only"
+                    lines[key] = (f"{name}=={version}", why)
+                else:
+                    clash.update({k: f"no {name} for a browser suits {self.names[k]}" for k in own if any(a == key for _, a, _ in asks[k])})
+                    if key in own:
+                        clash[key] = "no version for a browser suits the others"
+
+        kept, left = set(), []
+        for r in wanted:
+            chain = {r} | self.reach[r]
+            if self.stopped[r]:
+                why = SAYS[self.status[r]] if r in self.stopped[r] else "stopped by " + ", ".join(self.names[b] for b in self.stopped[r])
+            elif bad := sorted(chain & set(clash)):
+                why = clash[bad[0]]
+            else:
+                kept |= chain | {key for k in chain & set(own) for _, key, _ in asks[k]}
+                continue
+            left.append((f"# {self.names[r]}=={self.version[r]}", why))
+        for k in kept - set(lines):   # Pyodide's, that only Pyodide's ask for
+            lines[k] = (self.names[k], f"Pyodide ships {self.ships[k]}" if k in self.ships else "comes with JupyterLite")
+        rows = [lines[k] for k in sorted(kept)]
+        width = max((len(spec) for spec, why in rows + left if why), default=0)
+        return "\n".join([f"# wppm --lite, {date.today()}, for JupyterLite (Python {self.python}): %pip install --no-deps -r <this file>"]
+                         + [f"{spec:{width}}  # {why}" if why else spec for spec, why in rows + left])
 
     def image(self):
         """The map as an .svg file: a GitHub issue shows it, without what hovering tells."""

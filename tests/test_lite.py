@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """wppm.lite(): what could install in JupyterLite, decided offline here."""
+import shutil
 import urllib.error
+from pathlib import Path
 from xml.etree import ElementTree
 
 import pytest
@@ -12,7 +14,7 @@ from conftest import write_dist
 
 WASM = "cp314-cp314-pyemscripten_2026_0_wasm32.whl"
 LOCK = {"info": {"python": "3.14.2", "abi_version": "2026_0"},
-        "packages": {"fast": {"name": "fast", "file_name": f"fast-0.9-{WASM}", "depends": []}}}
+        "packages": {"fast": {"name": "fast", "version": "0.9", "file_name": f"fast-0.9-{WASM}", "depends": []}}}
 
 
 def files(*names, when="2026-11-01T00:00:00Z", python=None):
@@ -21,6 +23,9 @@ def files(*names, when="2026-11-01T00:00:00Z", python=None):
 
 PYPI = {
     "app": files("app-1.0-py3-none-any.whl"),
+    "moved": files("moved-2.0-py3-none-any.whl"),
+    "ahead": files("ahead-1.0-py3-none-any.whl"),
+    "rebuilt": files("rebuilt-1.0-py3-none-any.whl"),
     "server": files("server-1.0-py3-none-any.whl"),
     "wasm": files(f"wasm-1.0-{WASM}", "wasm-1.0-cp314-cp314-win_amd64.whl"),
     "native": files("native-1.0-cp314-cp314-win_amd64.whl") + files("native-0.1-py3-none-any.whl", when="2015-01-01T00:00:00Z"),
@@ -75,8 +80,8 @@ def test_map_is_well_formed_and_names_everything(target):
 
 def test_python_cap_counts(monkeypatch):
     monkeypatch.setattr(browser, "_json", lambda *a: {"files": files("a-1-py3-none-any.whl", python="<3.14")})
-    assert browser.route("a", "3.14.2", "cp314", "pyemscripten_2026_0_wasm32") == "blocked"
-    assert browser.route("a", "3.13.2", "cp313", "pyemscripten_2025_0_wasm32") == "pure"
+    assert browser.route("a", "3.14.2", "cp314", "pyemscripten_2026_0_wasm32")[0] == "blocked"
+    assert browser.route("a", "3.13.2", "cp313", "pyemscripten_2025_0_wasm32")[0] == "pure"
 
 
 def test_empty_environment(tmp_path, monkeypatch):
@@ -86,6 +91,85 @@ def test_empty_environment(tmp_path, monkeypatch):
     lite = wppm.lite(str(tmp_path))
     assert "0 of your 0" in str(lite)
     ElementTree.fromstring(lite._repr_html_())
+
+
+def specs(text):
+    return [line.split("#")[0].strip() for line in text.splitlines() if not line.startswith("#")]
+
+
+def comments(text):
+    return [" ".join(line.split()) for line in text.splitlines()[1:] if line.startswith("#")]
+
+
+def test_requirements_are_a_complete_set(target):
+    text = wppm.lite(target).requirements()
+    assert "(Python 3.14.2)" in text.splitlines()[0] and "--no-deps" in text.splitlines()[0]
+    assert specs(text) == ["app==1.0", "fast", "wasm==1.0"]   # dependencies too, Pyodide's at its version
+    assert "# Pyodide ships 0.9, you have 1.0" in text
+    assert comments(text) == ["# homemade==1.0 # no answer from PyPI", "# server==1.0 # stopped by native"]
+
+
+def test_requirements_keep_a_dependency_under_its_cap(target, monkeypatch):
+    """datasette-graphql took the newest graphql-core, that graphene does not want."""
+    site = Path(target) / "Lib" / "site-packages"
+    write_dist(site, "plugin", "1.0", requires=["core>=3", "graph"])
+    write_dist(site, "graph", "1.0", requires=["core<3.3"])
+    write_dist(site, "core", "3.2")
+    for name in ("plugin", "graph"):
+        monkeypatch.setitem(PYPI, name, files(f"{name}-1.0-py3-none-any.whl"))
+    monkeypatch.setitem(PYPI, "core", files("core-3.2-py3-none-any.whl", "core-3.3-py3-none-any.whl"))
+    assert specs(wppm.lite(target).requirements(["Plugin"])) == ["core==3.2", "graph==1.0", "plugin==1.0"]
+    # the installed one has no wheel for a browser: the newest under the cap
+    monkeypatch.setitem(PYPI, "core", files("core-3.1-py3-none-any.whl", "core-3.0-py3-none-any.whl", "core-3.3-py3-none-any.whl"))
+    assert "core==3.1" in specs(wppm.lite(target).requirements(["plugin"]))
+    # and none suits
+    monkeypatch.setitem(PYPI, "core", files("core-3.3-py3-none-any.whl"))
+    text = wppm.lite(target).requirements(["plugin"])
+    assert not specs(text) and "suits" in comments(text)[0]
+
+
+def test_requirements_when_pyodide_is_behind(target, monkeypatch):
+    site = Path(target) / "Lib" / "site-packages"
+    write_dist(site, "ahead", "1.0", requires=["fast>=1.0"])
+    text = wppm.lite(target).requirements(["ahead"])
+    assert comments(text) == ["# ahead==1.0 # ahead needs fast>=1.0, Pyodide ships 0.9"]
+    monkeypatch.setitem(PYPI, "fast", files(f"fast-1.1-{WASM}"))
+    assert specs(wppm.lite(target).requirements(["ahead"])) == ["ahead==1.0", "fast==1.1"]
+
+
+def test_requirements_know_the_browser(target, monkeypatch):
+    """What JupyterLite brings is not pinned, what only a browser needs is not forgotten."""
+    site = Path(target) / "Lib" / "site-packages"
+    write_dist(site, "widget", "1.0", requires=["comm>=0.1", 'extra-lite; sys_platform == "emscripten"'])
+    write_dist(site, "comm", "0.2")
+    for name in ("widget", "comm", "extra-lite"):
+        monkeypatch.setitem(PYPI, name, files(f"{name.replace('-', '_')}-1.0-py3-none-any.whl"))
+    assert specs(wppm.lite(target).requirements(["widget"])) == ["comm", "extra-lite==1.0", "widget==1.0"]
+
+
+def test_requirements_leave_what_the_kernel_stands_on(target, monkeypatch):
+    """ipython-pygments-lexers is there before the install, at the version of that day."""
+    site = Path(target) / "Lib" / "site-packages"
+    write_dist(site, "magics", "1.0", requires=["ipython"])
+    write_dist(site, "ipython", "9.0", requires=["ipython-pygments-lexers>=1.0", "fast>=0.5"])
+    write_dist(site, "ipython-pygments-lexers", "1.2")
+    write_dist(site, "greedy", "1.0", requires=["fast>=1.0"])
+    for name in ("magics", "ipython", "ipython-pygments-lexers", "greedy"):
+        monkeypatch.setitem(PYPI, name, files(f"{name.replace('-', '_')}-1.0-py3-none-any.whl"))
+    monkeypatch.setitem(PYPI, "fast", files(f"fast-1.1-{WASM}"))
+    lite = wppm.lite(target)
+    assert specs(lite.requirements(["magics"])) == ["fast", "ipython", "ipython-pygments-lexers", "magics==1.0"]
+    assert comments(lite.requirements(["greedy"])) == ["# greedy==1.0 # greedy needs fast>=1.0, Pyodide ships 0.9"]
+
+
+def test_requirements_of_something_absent(target, monkeypatch):
+    assert "nowhere" in run_cli(monkeypatch, "nowhere", "-t", target, "--lite", "-rq")
+
+
+def test_cli_requirements(target, monkeypatch, capsys):
+    assert not run_cli(monkeypatch, "-t", target, "--lite", "-rq")
+    text = capsys.readouterr()
+    assert "\napp==1.0\n" in text.out and not text.err
 
 
 def run_cli(monkeypatch, *args):
