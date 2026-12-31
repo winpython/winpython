@@ -329,6 +329,18 @@ ruff  <- ruff
 ```
 
 "Could install" is not "will run": a browser has no threads, sockets or subprocess to offer.
+The answer is for the Pyodide kernel only: the xeus-python one has other packages, numba for instance.
+
+Add `-rq` to get a requirements file, for the packages you name or for all of them:
+
+```console
+$ wppm plotly openpyxl --lite -rq > requirements_lite.txt
+```
+
+Drop it in JupyterLite, then `%pip install --no-deps -r requirements_lite.txt`: dependencies are
+already in the file, at versions that go together. They are yours where a browser can take them, and
+Pyodide's for what Pyodide ships. What stays behind is in comments, with the reason.
+In a notebook: `print(wppm.lite().requirements(["plotly"]))`.
 
 ## Environments you have not installed anything into
 
