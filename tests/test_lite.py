@@ -186,6 +186,18 @@ def test_requirements_leave_what_the_kernel_stands_on(target, monkeypatch):
     assert comments(lite.requirements(["greedy"])) == ["# greedy==1.0 # greedy needs fast>=1.0, Pyodide ships 0.9"]
 
 
+def test_requirements_complete_what_pyodide_forgets(target, monkeypatch):
+    """Its mypy does not say it needs pathspec; fast-runtime, asked by newer versions only, stays out."""
+    site = Path(target) / "Lib" / "site-packages"
+    write_dist(site, "fast", "1.0", requires=["fast-runtime", "forgotten>=1"])
+    write_dist(site, "forgotten", "1.0")
+    monkeypatch.setitem(PYPI, "forgotten", files("forgotten-1.0-py3-none-any.whl"))
+    plain = browser._json
+    monkeypatch.setattr(browser, "_json", lambda url, accept="": {"info": {"requires_dist": ["forgotten>=0.5"]}}
+                        if url.endswith("/fast/0.9/json") else plain(url, accept))
+    assert specs(wppm.lite(target).requirements(["app"])) == ["app==1.0", "fast", "forgotten==1.0", "wasm==1.0"]
+
+
 def test_requirements_of_something_absent(target, monkeypatch):
     assert "nowhere" in run_cli(monkeypatch, "nowhere", "-t", target, "--lite", "-rq")
 

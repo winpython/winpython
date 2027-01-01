@@ -107,6 +107,15 @@ def route(name, python, abi, plat):
     return ("pure" if wheels else "blocked"), versions
 
 
+def _asked(name, version):
+    """The names `version` of a package asks for on PyPI, whatever the markers; none without an answer."""
+    try:
+        texts = _json(f"https://pypi.org/pypi/{name}/{version}/json")["info"]["requires_dist"] or []
+    except OSError:
+        return set()
+    return {piptree.PipData.split_requirement(text)[0] for text in texts}
+
+
 class Lite:
     """The answer: text when printed, a map when a notebook displays it."""
 
@@ -125,13 +134,18 @@ class Lite:
         pip._marker_evals.clear()
         shipped = {}
         self.ships = {}   # name -> version in Pyodide
+        builds = {}   # compiled by Pyodide, installed here -> what Pyodide says it needs
         for package in lock["packages"].values():
             key = pip.normalize(package["name"])
             self.ships[key] = package["version"]
             shipped[key] = "pyodide" if "wasm32" in package["file_name"] else "pure"
             if key in pip.distro and shipped[key] == "pyodide":   # its build has its own needs: polars, no polars-runtime
-                asked = {pip.normalize(d) for d in package["depends"]}
-                pip.distro[key]["requires_dist"] = [r for r in pip.distro[key]["requires_dist"] if r["req_key"] in asked]
+                builds[key] = {pip.normalize(d) for d in package["depends"]}
+        # Pyodide forgets some (mypy: pathspec, mypy-extensions), so PyPI is asked about that version too
+        ask = [k for k, asked in builds.items() if any(r["req_key"] not in asked for r in pip.distro[k]["requires_dist"])]
+        for key, more in zip(ask, utils.parallel_map(lambda k: _asked(k, self.ships[k]), ask, 12)):
+            asked = builds[key] | more
+            pip.distro[key]["requires_dist"] = [r for r in pip.distro[key]["requires_dist"] if r["req_key"] in asked]
 
         reach = {k: pip.dependency_closure(k) for k in pip.distro}
         # not the needs of the real ipykernel (tornado, pyzmq): JupyterLite has its own
