@@ -359,7 +359,7 @@ def main(test=False):
     parser.add_argument("-rq", "--requirements", action="store_true",
                         help="with -o, print the set with the security and ready proposals taken, as a requirements file\n(hashes too, if it had them): wppm requir.txt -o -rq > requir_new.txt\nwith --lite, print a set that could install in JupyterLite, whole or for some packages: wppm plotly --lite -rq")
     parser.add_argument("--lite", nargs="?", const="", default=None, metavar="MAP",
-                        help="show which top-level packages could install in JupyterLite, and what stops the others,\nand draw it in MAP if given, a page (.html) or an image (.svg): wppm --lite, wppm --lite map.html")
+                        help="show which top-level packages could move to JupyterLite, and what stops the others,\nand draw it in MAP if given, a page (.html) or an image (.svg): wppm --lite, wppm --lite map.html")
     parser.add_argument("-j", "--json", dest="json", action="store_true", help="machine-readable JSON output (with -p, -r, -ls, -md, -tl): wppm -p pandas[.] -j")
     parser.add_argument("-t", dest="target", default=sys.prefix, help=f'path to target Python distribution (default: "{sys.prefix}")')
     parser.add_argument("-i", "--install", action="store_true", help="install a given package wheel or pylock file (use pip for more features)")

@@ -81,7 +81,7 @@ def review(security_only=False, days=44, downloads=False, verbose=False, top_lev
 
 
 def lite(target=None):
-    """Which packages of this environment could install in JupyterLite, and what stops the others.
+    """Which packages of this environment could move to JupyterLite, and what stops the others.
 
     One call for a notebook or JupyterLite: `import wppm; wppm.lite()` draws the
     environment as a map, `print(wppm.lite())` says it as text. "Could install" is

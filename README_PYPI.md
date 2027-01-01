@@ -310,14 +310,14 @@ $ wppm requir.txt -o -rq > requir_new.txt
 
 ## Could it move to JupyterLite?
 
-`--lite` says which of the packages you chose could install in
+`--lite` says which of the packages you chose could move to
 [JupyterLite](https://jupyterlite.readthedocs.io/), a Jupyter that runs in the browser, and what
 stops the others. Add a file name to get the same answer as a map: `.html` tells more when
 hovered, `.svg` is an image, to drop in a GitHub issue for instance.
 
 ```console
 $ wppm --lite map.html
-# 24 of your 27 top-level packages could install in JupyterLite (Python 3.14.2)
+# 24 of your 27 top-level packages could move to JupyterLite (Python 3.14.2)
 #    122 pure Python
 #     25 ships with Pyodide
 #      2 WebAssembly wheel on PyPI
@@ -328,7 +328,8 @@ ruff  <- ruff
 # map drawn in map.html
 ```
 
-"Could install" is not "will run": a browser has no threads, sockets or subprocess to offer.
+Packages known to have no use in a browser (`pg8000`, `waitress`...) are left out, unless another one
+needs them. For the others, "could move" is not "will run": a browser has no threads, sockets or subprocess to offer.
 The answer is for the Pyodide kernel only: the xeus-python one has other packages, numba for instance.
 
 Add `-rq` to get a requirements file, for the packages you name or for all of them:
