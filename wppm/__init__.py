@@ -80,6 +80,17 @@ def review(security_only=False, days=44, downloads=False, verbose=False, top_lev
     print("\n".join(lines))
 
 
+def check(target=None):
+    """Print what installed packages need and do not have: missing, or at a version that does not suit.
+
+    One call for a notebook or JupyterLite: `import wppm; wppm.check()` is `wppm --check`.
+    `wppm.tree(".!", ".")` shows what optional extras miss. No subprocess, no network.
+    `target` is another Python.
+    """
+    from .piptree import PipData
+    print(PipData(target).check_report()[0])
+
+
 def lite(target=None):
     """Which packages of this environment could move to JupyterLite, and what stops the others.
 

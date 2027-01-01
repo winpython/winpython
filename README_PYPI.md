@@ -110,6 +110,14 @@ flit[test]==3.12.0 ,
     tomli==? ;extra==test
 ```
 
+**Does everything have what it needs?** `--check` also sees a version that does not suit, extras aside:
+
+```console
+$ wppm --check
+httpx2 2.16.0  needs idna>=3.18  has 3.11
+# 214 packages checked: 0 missing, 1 at a version that does not suit
+```
+
 **Which package[extra] may want numpy?**
 
 ```console
@@ -161,6 +169,7 @@ top-level packages, like `wppm -tl -p`, and another what is worth upgrading:
 >>> import wppm
 >>> wppm.tree()                         # wppm.tree("pandas"), up=True, json=True
 >>> wppm.review()                       # wppm -o; review(security_only=True) is wppm -sa
+>>> wppm.check()                        # what is missing, or at a version that does not suit
 >>> wppm.lite()                         # what could move to JupyterLite: a map, or text with print()
 ```
 
@@ -341,7 +350,8 @@ $ wppm plotly openpyxl --lite -rq > requirements_lite.txt
 Drop it in JupyterLite, then `%pip install --no-deps -r requirements_lite.txt`: dependencies are
 already in the file, at versions that go together. They are yours where a browser can take them, and
 Pyodide's for what Pyodide ships. What stays behind is in comments, with the reason.
-In a notebook: `print(wppm.lite().requirements(["plotly"]))`.
+In a notebook: `print(wppm.lite().requirements(["plotly"]))`. Once installed there, `wppm.check()` says
+if something is missing.
 
 ## Environments you have not installed anything into
 
