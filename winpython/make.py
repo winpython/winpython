@@ -44,7 +44,7 @@ class WinPythonDistributionBuilder:
                  source_dirs: Path, tools_directories: list[Path] = None,
                  verbose: bool = False, flavor: str = "",
                  winpyver: str = "", winpyver2: str = ""):
-        """
+        r"""
         Initializes the WinPythonDistributionBuilder.
         Args:
             build_number: The build number (integer).
@@ -143,7 +143,7 @@ def make_all(build_number: int, release_level: str, basedir_wpy: Path = None,
              source_dirs: Path = None, toolsdirs: str | list[Path] = None,
              verbose: bool = False, flavor: str = "",
              winpyver: str = "", winpyver2: str = ""):
-    """
+    r"""
     Make a WinPython distribution for a given set of parameters:
     Args:
         build_number: build number [int]

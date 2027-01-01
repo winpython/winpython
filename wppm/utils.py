@@ -8,8 +8,6 @@
 
 import os
 import sys
-import stat
-import shutil
 import locale
 import subprocess
 from pathlib import Path
@@ -19,9 +17,6 @@ import zipfile
 
 # SOURCE_PATTERN defines what an acceptable source package name is
 SOURCE_PATTERN = r'([a-zA-Z0-9\-\_\.]*)-([0-9\.\_]*[a-z]*[\-]?[0-9]*)(\.zip|\.tar\.gz|\-(py[2-7]*|py[2-7]*\.py[2-7]*)\-none\-any\.whl)'
-
-# WHEELBIN_PATTERN defines what an acceptable binary wheel package is
-WHEELBIN_PATTERN = r'([a-zA-Z0-9\-\_\.]*)-([0-9\.\_]*[a-z0-9\+]*[0-9]?)-cp([0-9]*)\-[0-9|c|o|n|e|p|m]*\-(win32|win\_amd64)\.whl'
 
 def parallel_map(fn, items, jobs=8):
     """list(map(fn, items)), on `jobs` threads where there are threads: Pyodide (JupyterLite) has none."""
@@ -152,14 +147,6 @@ def get_installed_tools(path=None)-> str:
             tool_lines.append(("VSCode","https://code.visualstudio.com", get_file_version(vscode_exe), "a source-code editor developed by Microsoft"))
         return tool_lines
 
-def onerror(function, path, excinfo):
-    """Error handler for `shutil.rmtree`."""
-    if not os.access(path, os.W_OK):
-        os.chmod(path, stat.S_IWUSR)
-        function(path)
-    else:
-        raise
-
 def sum_up(text: str, max_length: int = 144, stop_at: str = ". ") -> str:
     """Summarize text to fit within max_length, ending at last complete sentence."""
     summary = (text + os.linesep).splitlines()[0].strip()
@@ -192,11 +179,6 @@ def exec_shell_cmd(args, path):
     process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=path, shell=True)
     return decode_fs_string(process.stdout.read())
 
-def exec_run_cmd(args, path=None):
-    """Run a single command (*args* is a list of arguments) in optional *path*."""
-    process = subprocess.run(args, capture_output=True, cwd=path, text=True)
-    return process.stdout
-
 def python_query(cmd, path):
     """Execute Python command using the Python interpreter located in *path*."""
     the_exe = get_python_executable(path)
@@ -204,11 +186,6 @@ def python_query(cmd, path):
     if not output:
         raise RuntimeError(f"No output from '{the_exe}': not a usable Python interpreter")
     return output[0]
-
-def python_execmodule(cmd, path):
-    """Execute Python command using the Python interpreter located in *path*."""
-    the_exe = get_python_executable(path)
-    exec_shell_cmd(f'{the_exe} -m {cmd}', path)
 
 def get_python_infos(path):
     """Return (version, architecture) for the Python distribution located in *path*."""
@@ -300,10 +277,8 @@ def patch_sourcefile(fname, in_text, out_text, silent_mode=False):
             if out_text not in f.read():
                 print(f"Warning: patch not applied, {fname} no longer has: {in_text.strip()}", file=sys.stderr)
 
-def extract_archive(fname, targetdir=None, verbose=False):
-    """Extract .zip, .exe or .tar.gz archive to a temporary directory.
-    Return the temporary directory path"""
-    targetdir = targetdir or create_temp_dir()
+def extract_archive(fname, targetdir, verbose=False):
+    """Extract .zip, .exe or .tar.gz archive to *targetdir*, and return it."""
     Path(targetdir).mkdir(parents=True, exist_ok=True)
     if Path(fname).suffix in ('.zip', '.exe'):
         obj = zipfile.ZipFile(fname, mode="r")
@@ -320,36 +295,6 @@ def get_source_package_infos(fname):
         return Path(fname).name.split("-")[:2]
     match = re.match(SOURCE_PATTERN, Path(fname).name)
     return match.groups()[:2] if match else None
-
-def buildflit_wininst(root, python_exe=None, copy_to=None, verbose=False):
-    """Build Wheel from Python package located in *root* with flit."""
-    python_exe = python_exe or sys.executable
-    cmd = [python_exe, '-m', 'flit', 'build']
-    if verbose:
-        subprocess.call(cmd, cwd=root)
-    else:
-        subprocess.Popen(cmd, cwd=root, stdout=subprocess.PIPE, stderr=subprocess.PIPE).communicate()
-    distdir = Path(root) / 'dist'
-    if not distdir.is_dir():
-        raise RuntimeError(
-            "Build failed: see package README file for further details regarding installation requirements.\n\n"
-            "For more concrete debugging infos, please try to build the package from the command line:\n"
-            "1. Open a WinPython command prompt\n"
-            "2. Change working directory to the appropriate folder\n"
-            "3. Type `python -m flit build`"
-        )
-    for distname in os.listdir(distdir):
-        if re.match(SOURCE_PATTERN, distname) or re.match(WHEELBIN_PATTERN, distname):
-            break
-    else:
-        raise RuntimeError(f"Build failed: not a pure Python package? {distdir}")
-
-    src_fname = distdir / distname
-    if copy_to:
-        dst_fname = Path(copy_to) / distname
-        shutil.move(src_fname, dst_fname)
-        if verbose:
-            print(f"Move: {src_fname} --> {dst_fname}")
 
 def direct_pip_install(fname, python_exe=None, verbose=False, install_options=None):
     """Direct install via python -m pip !"""
@@ -400,19 +345,7 @@ def normalize(this):
     """Apply PEP 503 normalization to the string."""
     return re.sub(r"[-_.]+", "-", this).lower()
 
-def canonicalize_name(this):
-    """Apply PEP 503 normalization to the string."""
-    return re.sub(r"[-_.]+", "-", this).lower()
-
-def zip_directory(folder_path, output_zip_path):
-    folder_path = Path(folder_path)
-    output_zip_path = Path(output_zip_path)
-    
-    with zipfile.ZipFile(output_zip_path, 'w', compression=zipfile.ZIP_DEFLATED) as zipf:
-        for file in folder_path.rglob('*'):
-            if file.is_file():
-                arcname = file.relative_to(folder_path)
-                zipf.write(file, arcname)
+canonicalize_name = normalize  # the name packaging.utils gives it
 
 def find_7zip_executable() -> str:
     """Locates the 7-Zip executable (7z.exe)."""
@@ -441,12 +374,3 @@ def command_installer_7zip(origin, destination, filename_stem, create_installer:
      for commmand in create_installer.lower().replace("7zip",".exe").split('.'):
         installer_type, compression = (commmand + "-").split("-")[:2]
         create_installer_7zip(Path(origin), Path(destination), filename_stem, installer_type, compression)
-
-if __name__ == '__main__':
-    print_box("Test")
-    dname = sys.prefix
-    print((dname + ':', '\n', get_python_infos(dname)))
-
-    tmpdir = r'D:\Tests\winpython_tests'
-    Path(tmpdir).mkdir(parents=True, exist_ok=True)
-    print(extract_archive(str(Path(r'D:\WinP\bd37') / 'packages.win-amd64' / 'python-3.7.3.amd64.zip'), tmpdir))
