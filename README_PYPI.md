@@ -110,6 +110,14 @@ flit[test]==3.12.0 ,
     tomli==? ;extra==test
 ```
 
+**Does everything have what it needs?** `--check` also sees a version that does not suit, extras aside:
+
+```console
+$ wppm --check
+httpx2 2.16.0  needs idna>=3.18  has 3.11
+# 214 packages checked: 0 missing, 1 at a version that does not suit
+```
+
 **Which package[extra] may want numpy?**
 
 ```console
@@ -161,6 +169,7 @@ top-level packages, like `wppm -tl -p`, and another what is worth upgrading:
 >>> import wppm
 >>> wppm.tree()                         # wppm.tree("pandas"), up=True, json=True
 >>> wppm.review()                       # wppm -o; review(security_only=True) is wppm -sa
+>>> wppm.check()                        # what is missing, or at a version that does not suit
 >>> wppm.lite()                         # what could move to JupyterLite: a map, or text with print()
 ```
 
@@ -310,14 +319,14 @@ $ wppm requir.txt -o -rq > requir_new.txt
 
 ## Could it move to JupyterLite?
 
-`--lite` says which of the packages you chose could install in
+`--lite` says which of the packages you chose could move to
 [JupyterLite](https://jupyterlite.readthedocs.io/), a Jupyter that runs in the browser, and what
 stops the others. Add a file name to get the same answer as a map: `.html` tells more when
 hovered, `.svg` is an image, to drop in a GitHub issue for instance.
 
 ```console
 $ wppm --lite map.html
-# 24 of your 27 top-level packages could install in JupyterLite (Python 3.14.2)
+# 24 of your 27 top-level packages could move to JupyterLite (Python 3.14.2)
 #    122 pure Python
 #     25 ships with Pyodide
 #      2 WebAssembly wheel on PyPI
@@ -328,7 +337,8 @@ ruff  <- ruff
 # map drawn in map.html
 ```
 
-"Could install" is not "will run": a browser has no threads, sockets or subprocess to offer.
+Packages known to have no use in a browser (`pg8000`, `waitress`...) are left out, unless another one
+needs them. For the others, "could move" is not "will run": a browser has no threads, sockets or subprocess to offer.
 The answer is for the Pyodide kernel only: the xeus-python one has other packages, numba for instance.
 
 Add `-rq` to get a requirements file, for the packages you name or for all of them:
@@ -340,7 +350,8 @@ $ wppm plotly openpyxl --lite -rq > requirements_lite.txt
 Drop it in JupyterLite, then `%pip install --no-deps -r requirements_lite.txt`: dependencies are
 already in the file, at versions that go together. They are yours where a browser can take them, and
 Pyodide's for what Pyodide ships. What stays behind is in comments, with the reason.
-In a notebook: `print(wppm.lite().requirements(["plotly"]))`.
+In a notebook: `print(wppm.lite().requirements(["plotly"]))`. Once installed there, `wppm.check()` says
+if something is missing.
 
 ## Environments you have not installed anything into
 

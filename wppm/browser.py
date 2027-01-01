@@ -10,6 +10,7 @@ Colour says how each package reaches JupyterLite (Pyodide kernel):
     pyodide  compiled, shipped with Pyodide (often at another version)
     pypi     compiled, PyPI has a WebAssembly wheel for this Pyodide (PEP 783)
     blocked  no wheel a browser can take
+    pointless  it would install, for little or nothing: see POINTLESS
 No dependency, no JavaScript: one SVG string. Needs network.
 """
 import gzip
@@ -27,9 +28,44 @@ from . import outdated, piptree, utils
 LOCK = "https://cdn.jsdelivr.net/npm/pyodide/pyodide-lock.json"   # of the latest Pyodide release
 # there before you install anything, with what they stand on: another version is refused
 KERNEL = {"comm", "ipykernel", "ipython", "jedi", "piplite", "pyodide-kernel", "widgetsnbextension"}
-COLORS = {"pure": "#5ec8f2", "pyodide": "#ffd75e", "pypi": "#ff9f45", "blocked": "#ff5470", "unknown": "#8b93a7"}
+# they install, with little or nothing to do in a browser; kept when another package needs them
+POINTLESS = {
+    "aiofile": "needs threads",
+    "aiosqlite": "needs threads",
+    "argcomplete": "needs a terminal",
+    "azure-cosmos": "its server usually refuses calls from a browser",
+    "build": "is for packaging",
+    "cython": "needs a C compiler",
+    "flit": "is for packaging",
+    "foundry-local-sdk": "needs the Foundry Local program",
+    "hatchling": "is for packaging",
+    "julia": "needs the julia program",
+    "mysql-connector-python": "needs a TCP connection",
+    "pg8000": "needs a TCP connection",
+    "ptpython": "needs a terminal",
+    "pybind11": "needs a C++ compiler",
+    "pypandoc": "needs the pandoc program",
+    "pyperclip": "needs a desktop",
+    "pyqtgraph": "needs a desktop",
+    "pyserial": "needs hardware",
+    "pysocks": "needs a TCP connection",
+    "pyusb": "needs hardware",
+    "pyvisa": "needs hardware",
+    "quart": "is for a server",
+    "redis": "needs a TCP connection",
+    "requests-ntlm": "needs a TCP connection",
+    "sounddevice": "needs hardware",
+    "sphinx": "is for building docs",
+    "sphinx-rtd-theme": "is for building docs",
+    "trio": "needs a system event loop",
+    "twine": "is for packaging",
+    "waitress": "is a server",
+    "wheel": "is for packaging",
+    "yt-dlp": "sites usually refuse calls from a browser",
+}
+COLORS = {"pure": "#5ec8f2", "pyodide": "#ffd75e", "pypi": "#ff9f45", "pointless": "#b48cff", "blocked": "#ff5470", "unknown": "#8b93a7"}
 SAYS = {"pure": "pure Python", "pyodide": "ships with Pyodide", "pypi": "WebAssembly wheel on PyPI",
-        "blocked": "no wheel for a browser", "unknown": "no answer from PyPI"}
+        "pointless": "no use in a browser", "blocked": "no wheel for a browser", "unknown": "no answer from PyPI"}
 
 
 def _json(url, accept="application/json"):
@@ -71,6 +107,15 @@ def route(name, python, abi, plat):
     return ("pure" if wheels else "blocked"), versions
 
 
+def _asked(name, version):
+    """The names `version` of a package asks for on PyPI, whatever the markers; none without an answer."""
+    try:
+        texts = _json(f"https://pypi.org/pypi/{name}/{version}/json")["info"]["requires_dist"] or []
+    except OSError:
+        return set()
+    return {piptree.PipData.split_requirement(text)[0] for text in texts}
+
+
 class Lite:
     """The answer: text when printed, a map when a notebook displays it."""
 
@@ -89,13 +134,18 @@ class Lite:
         pip._marker_evals.clear()
         shipped = {}
         self.ships = {}   # name -> version in Pyodide
+        builds = {}   # compiled by Pyodide, installed here -> what Pyodide says it needs
         for package in lock["packages"].values():
             key = pip.normalize(package["name"])
             self.ships[key] = package["version"]
             shipped[key] = "pyodide" if "wasm32" in package["file_name"] else "pure"
             if key in pip.distro and shipped[key] == "pyodide":   # its build has its own needs: polars, no polars-runtime
-                asked = {pip.normalize(d) for d in package["depends"]}
-                pip.distro[key]["requires_dist"] = [r for r in pip.distro[key]["requires_dist"] if r["req_key"] in asked]
+                builds[key] = {pip.normalize(d) for d in package["depends"]}
+        # Pyodide forgets some (mypy: pathspec, mypy-extensions), so PyPI is asked about that version too
+        ask = [k for k, asked in builds.items() if any(r["req_key"] not in asked for r in pip.distro[k]["requires_dist"])]
+        for key, more in zip(ask, utils.parallel_map(lambda k: _asked(k, self.ships[k]), ask, 12)):
+            asked = builds[key] | more
+            pip.distro[key]["requires_dist"] = [r for r in pip.distro[key]["requires_dist"] if r["req_key"] in asked]
 
         reach = {k: pip.dependency_closure(k) for k in pip.distro}
         # not the needs of the real ipykernel (tornado, pyzmq): JupyterLite has its own
@@ -110,24 +160,30 @@ class Lite:
         answers = dict(zip(ask, utils.parallel_map(self._route, ask, 12)))
         self.status.update({k: state for k, (state, _) in answers.items()})
         self.versions = {k: versions for k, (_, versions) in answers.items()}   # those a browser can take
+        self.status.update({k: "pointless" for k in keys if k in POINTLESS and self.status[k] not in ("blocked", "unknown")})
         self._environment = {**pip.environment, "extra": ""}
         self._requires = {k: pip.distro[k]["requires_raw"] for k in keys}
         self.needs = {k: {r["req_key"] for r in pip.distro[k]["requires_dist"]} & reach[k] for k in keys}
         self.users = {k: sum(k in self.reach[other] for other in keys) for k in keys}
         # unknown stops too: better a package too few than a promise not checked
-        self.stopped = {k: sorted(d for d in reach[k] | {k} if self.status[d] in ("blocked", "unknown")) for k in keys}
+        self.stopped = {k: sorted(d for d in reach[k] | {k} if self.status[d] in ("blocked", "unknown")
+                                  or d == k and self.status[k] == "pointless") for k in keys}
 
     def count(self, state):
         return sum(s == state for s in self.status.values())
+
+    def _stops(self, key):
+        """What keeps `key` out, in words."""
+        return POINTLESS[key] if self.status[key] == "pointless" else ", ".join(self.names[b] for b in self.stopped[key])
 
     @property
     def ready(self):
         return [r for r in self.roots if not self.stopped[r]]
 
     def __str__(self):
-        out = [f"# {len(self.ready)} of your {len(self.roots)} top-level packages could install in JupyterLite (Python {self.python})"]
+        out = [f"# {len(self.ready)} of your {len(self.roots)} top-level packages could move to JupyterLite (Python {self.python})"]
         out += [f"#   {self.count(s):4d} {SAYS[s]}" for s in COLORS if self.count(s)]
-        out += [f"{self.names[r]}  <- {', '.join(self.names[b] for b in self.stopped[r])}" for r in self.roots if self.stopped[r]]
+        out += [f"{self.names[r]}  <- {self._stops(r)}" for r in self.roots if self.stopped[r]]
         return "\n".join(out)
 
     __repr__ = __str__
@@ -202,7 +258,8 @@ class Lite:
         for r in wanted:
             chain = {r} | self.reach[r]
             if self.stopped[r]:
-                why = SAYS[self.status[r]] if r in self.stopped[r] else "stopped by " + ", ".join(self.names[b] for b in self.stopped[r])
+                why = (self._stops(r) if self.status[r] == "pointless" else SAYS[self.status[r]] if r in self.stopped[r]
+                       else "stopped by " + self._stops(r))
             elif bad := sorted(chain & set(clash)):
                 why = clash[bad[0]]
             else:
@@ -289,21 +346,25 @@ class Lite:
             ring = f'<circle r="{size + 4:.1f}" fill="none" stroke="{COLORS["blocked"]}" stroke-dasharray="2 3"/>' if root and self.stopped[k] and k not in self.stopped[k] else ""
             tip = f"{self.names[k]} {self.version[k]}: {SAYS[self.status[k]]}"
             if self.stopped[k] and k not in self.stopped[k]:
-                tip += "; stopped by " + ", ".join(self.names[b] for b in self.stopped[k])
+                tip += "; stopped by " + self._stops(k)
+            elif self.status[k] == "pointless":
+                tip += ", " + self._stops(k)
             nodes.append(
                 f'<g class="n"><title>{escape(tip)}</title><g class="e">{lines}</g>'
                 f'<g transform="translate({x:.1f} {y:.1f})"><circle r="{size + 5:.1f}" fill="{color}" opacity=".16"/><circle r="{size:.1f}" fill="{color}"/>{ring}'
                 f'<text class="{"r" if root else "q" if quiet else "d"}" transform="rotate({deg + (180 if flip else 0):.1f})" x="{-off if flip else off:.1f}" dy=".35em" text-anchor="{anchor}">{escape(self.names[k])}</text></g></g>')
-        legend, x = "", -505
+        legend, x, y = "", -560, 606
         for s in COLORS:
             if self.count(s):
                 label = f"{self.count(s)} {SAYS[s]}"
-                legend += f'<circle cx="{x}" cy="606" r="7" fill="{COLORS[s]}"/><text class="l" x="{x + 14}" y="611">{label}</text>'
-                x += 60 + len(label) * 8.2
+                if x + 14 + len(label) * 8.2 > 590:   # next line
+                    x, y = -560, y + 27
+                legend += f'<circle cx="{x}" cy="{y}" r="7" fill="{COLORS[s]}"/><text class="l" x="{x + 14}" y="{y + 5}">{label}</text>'
+                x += 40 + len(label) * 8.2
         return f'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="-600 -660 1200 1310" style="width:100%;max-width:1000px;background:#10131f;border-radius:14px" font-family="system-ui,sans-serif">
 <style>.wl .e path{{fill:none;stroke-width:1;opacity:.3;transition:opacity .15s}}.wl:hover .e path{{opacity:.05}}.wl .n:hover .e path{{opacity:1;stroke-width:2}}
 .wl text{{fill:#eef1f8}}.wl .r{{font-size:15px;font-weight:600}}.wl .d,.wl .q{{font-size:13px;paint-order:stroke;stroke:#10131f;stroke-width:4px;stroke-linejoin:round}}.wl .q{{opacity:0;pointer-events:none}}.wl .n:hover .q{{opacity:1}}.wl .l{{font-size:15px}}.wl .n:hover text{{fill:#fff;font-weight:700}}</style>
 <g class="wl"><rect x="-600" y="-660" width="1200" height="1310" fill="#10131f"/>
-<text x="-560" y="-606" font-size="30" font-weight="700">{len(self.ready)} of {len(self.roots)} top-level packages could install in JupyterLite</text>
+<text x="-560" y="-606" font-size="30" font-weight="700">{len(self.ready)} of {len(self.roots)} top-level packages could move to JupyterLite</text>
 <text x="-560" y="-576" font-size="16" style="fill:#b9c1d6">Rim: what you chose. Centre: what everything stands on. Small dots: pure Python. Dashed red: stopped by a dependency.</text>
 {"".join(nodes)}{legend}</g></svg>'''

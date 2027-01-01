@@ -62,7 +62,7 @@ def test_routes_and_what_stops(target):
                            "server": "pure", "wasm": "pypi"}
     assert lite.ready == ["app"]   # its native part is not asked for in a browser
     out = str(lite).splitlines()
-    assert out[0] == "# 1 of your 3 top-level packages could install in JupyterLite (Python 3.14.2)"
+    assert out[0] == "# 1 of your 3 top-level packages could move to JupyterLite (Python 3.14.2)"
     assert out[-2:] == ["homemade  <- homemade", "server  <- native"]
 
 
@@ -76,6 +76,30 @@ def test_map_is_well_formed_and_names_everything(target):
     svg = ElementTree.fromstring(lite._repr_html_())
     said = "".join(svg.itertext())
     assert all(name in said for name in lite.names.values())
+
+
+def test_what_installs_for_nothing_is_left_out(target, monkeypatch):
+    """Dropped when chosen, kept when another package imports it."""
+    site = Path(target) / "Lib" / "site-packages"
+    write_dist(site, "pg8000", "1.0")
+    write_dist(site, "cache", "1.0", requires=["aiosqlite"])
+    write_dist(site, "aiosqlite", "1.0")
+    write_dist(site, "redis", "1.0")
+    for name in ("pg8000", "cache", "aiosqlite"):
+        monkeypatch.setitem(PYPI, name, files(f"{name}-1.0-py3-none-any.whl"))
+    monkeypatch.setitem(PYPI, "redis", files("redis-1.0-cp314-cp314-win_amd64.whl"))
+    lite = wppm.lite(target)
+    assert lite.ready == ["app", "cache"]
+    assert "pg8000  <- needs a TCP connection" in str(lite).splitlines()
+    assert lite.status["redis"] == "blocked"   # the stronger reason stays
+    text = lite.requirements()
+    assert "aiosqlite==1.0" in specs(text) and "pg8000==1.0" not in specs(text)
+    assert "# pg8000==1.0 # needs a TCP connection" in comments(text)
+    assert "pg8000 1.0: no use in a browser, needs a TCP connection" in "".join(ElementTree.fromstring(lite._repr_html_()).itertext())
+
+
+def test_pointless_names_are_normalized():
+    assert all(name == browser.utils.normalize(name) for name in browser.POINTLESS)
 
 
 def test_python_cap_counts(monkeypatch):
@@ -160,6 +184,18 @@ def test_requirements_leave_what_the_kernel_stands_on(target, monkeypatch):
     lite = wppm.lite(target)
     assert specs(lite.requirements(["magics"])) == ["fast", "ipython", "ipython-pygments-lexers", "magics==1.0"]
     assert comments(lite.requirements(["greedy"])) == ["# greedy==1.0 # greedy needs fast>=1.0, Pyodide ships 0.9"]
+
+
+def test_requirements_complete_what_pyodide_forgets(target, monkeypatch):
+    """Its mypy does not say it needs pathspec; fast-runtime, asked by newer versions only, stays out."""
+    site = Path(target) / "Lib" / "site-packages"
+    write_dist(site, "fast", "1.0", requires=["fast-runtime", "forgotten>=1"])
+    write_dist(site, "forgotten", "1.0")
+    monkeypatch.setitem(PYPI, "forgotten", files("forgotten-1.0-py3-none-any.whl"))
+    plain = browser._json
+    monkeypatch.setattr(browser, "_json", lambda url, accept="": {"info": {"requires_dist": ["forgotten>=0.5"]}}
+                        if url.endswith("/fast/0.9/json") else plain(url, accept))
+    assert specs(wppm.lite(target).requirements(["app"])) == ["app==1.0", "fast", "forgotten==1.0", "wasm==1.0"]
 
 
 def test_requirements_of_something_absent(target, monkeypatch):

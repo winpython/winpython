@@ -22,9 +22,11 @@ from collections import OrderedDict
 from typing import Dict, List, Optional, Tuple, Union
 try:
     from packaging.markers import Marker
+    from packaging.requirements import InvalidRequirement, Requirement
     from packaging.version import Version
 except  ModuleNotFoundError:
     from pip._vendor.packaging.markers import Marker
+    from pip._vendor.packaging.requirements import InvalidRequirement, Requirement
     from pip._vendor.packaging.version import Version
 from importlib.metadata import Distribution, distributions
 from pathlib import Path
@@ -399,6 +401,37 @@ class PipData:
             "duplicates": sorted(duplicates, key=str.lower),
             "unknown": sorted((text for key, (text, _) in asked.items() if key not in self.distro), key=str.lower),
         }
+
+    def check(self) -> List[Dict]:
+        """What installed packages ask and do not get: absent, or at a version that does not suit.
+
+        Optional extras are not looked at: down(".!", ".") lists them. "has" is None when absent.
+        """
+        problems = []
+        for key in sorted(self.distro):
+            package = self.distro[key]
+            for text in package["requires_raw"]:
+                try:
+                    req = Requirement(text)
+                except InvalidRequirement:
+                    continue
+                if req.marker and not self._marker_true(str(req.marker), ""):
+                    continue
+                found = self.distro.get(self.normalize(req.name))
+                if not found or not req.specifier.contains(found["version"], prereleases=True):
+                    problems.append({"package": package["name"], "version": package["version"],
+                                     "needs": f"{req.name}{req.specifier}", "has": found["version"] if found else None})
+        return problems
+
+    def check_report(self) -> Tuple[str, int]:
+        """check() as text, one line per problem and a last line that sums up, and how many problems."""
+        problems = self.check()
+        rows = [(f"{p['package']} {p['version']}", f"needs {p['needs']}", f"has {p['has']}" if p["has"] else "missing") for p in problems]
+        wide = [max((len(row[i]) for row in rows), default=0) for i in (0, 1)]
+        absent = sum(p["has"] is None for p in problems)
+        lines = [f"{who:{wide[0]}}  {needs:{wide[1]}}  {has}" for who, needs, has in rows]
+        lines.append(f"# {len(self.distro)} packages checked: {absent} missing, {len(problems) - absent} at a version that does not suit")
+        return "\n".join(lines), len(problems)
 
     def _roots(self, pp: str, top_level: bool = False) -> List[str]:
         """Where a tree starts: the one package named, or "." for every installed one.
