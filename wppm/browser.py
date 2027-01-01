@@ -30,7 +30,9 @@ LOCK = "https://cdn.jsdelivr.net/npm/pyodide/pyodide-lock.json"   # of the lates
 KERNEL = {"comm", "ipykernel", "ipython", "jedi", "piplite", "pyodide-kernel", "widgetsnbextension"}
 # they install, with little or nothing to do in a browser; kept when another package needs them
 POINTLESS = {
+    "aiofile": "needs threads",
     "aiosqlite": "needs threads",
+    "argcomplete": "needs a terminal",
     "azure-cosmos": "its server usually refuses calls from a browser",
     "build": "is for packaging",
     "cython": "needs a C compiler",
@@ -40,6 +42,7 @@ POINTLESS = {
     "julia": "needs the julia program",
     "mysql-connector-python": "needs a TCP connection",
     "pg8000": "needs a TCP connection",
+    "ptpython": "needs a terminal",
     "pybind11": "needs a C++ compiler",
     "pypandoc": "needs the pandoc program",
     "pyperclip": "needs a desktop",
@@ -54,6 +57,7 @@ POINTLESS = {
     "sounddevice": "needs hardware",
     "sphinx": "is for building docs",
     "sphinx-rtd-theme": "is for building docs",
+    "trio": "needs a system event loop",
     "twine": "is for packaging",
     "waitress": "is a server",
     "wheel": "is for packaging",
